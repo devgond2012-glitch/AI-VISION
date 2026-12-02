@@ -1,0 +1,26 @@
+.git
+.venv
+venv
+**/__pycache__
+**/.env
+**/.env.*
+**/node_modules
+**/.dart_tool
+**/build
+**/chat_history.json
+**/memory.json
+**/vision.db
+**/*.log
+Vision/generated
+Vision/generated_tools
+Vision/vision_backend
+Vision/Jarvis
+Vision/api
+Vision/vision_mobile
+Vision/Gesture tech
+Vision/practical
+Vision/House_Data.csv
+Vision/main folder/model.pkl
+app
+backend
+screenshots

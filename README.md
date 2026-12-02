@@ -125,6 +125,36 @@ Or double-click `Vision/main folder/START_VISION_DESKTOP.bat`. The local Flask
 server binds to loopback on a temporary port and stops when the app window
 closes.
 
+## Deploy the browser version on Render
+
+The Render setup runs the existing Flask dashboard as a protected web app.
+Chat, search (when Tavily is configured), document extraction, and PDF
+summaries are hosted features. Windows app control, local workspace access,
+offline Whisper transcription, and Windows Runtime speech are disabled or
+unavailable in the cloud. The app cannot control your personal PC through a
+website.
+
+1. Push the deployment files to the GitHub `main` branch.
+2. In Render, choose **New → Blueprint**, connect `devgond2012-glitch/Ai-Vision`,
+   select `main`, and apply the `render.yaml` blueprint.
+3. When prompted, set `VISION_WEB_USERNAME`, a unique
+   password-manager-generated `VISION_WEB_PASSWORD`, and `GROQ_API_KEY` from
+   your Groq account. Never add keys to repository files.
+4. Wait for the Docker build and deploy to finish. Render shows the generated
+   `onrender.com` URL on the service page; open it and use the browser's
+   username/password prompt.
+
+Add `TAVILY_API_KEY`, `OPENAI_API_KEY`, or `HF_TOKEN` in Render's environment
+settings only if you want those optional integrations. Keep all provider keys
+and the web password there; never put them in Git. The included free-plan
+setup uses temporary storage: chat history, memory, and generated PDFs can be
+lost when the service restarts or is redeployed, and the service may sleep
+when idle. Persistent data requires a paid persistent disk and a corresponding
+`VISION_DATA_DIR` change.
+
+The hosted Flask app is protected by HTTP Basic login; do not remove that
+protection for a public service.
+
 Run the focused desktop test suite from the application directory:
 
 ```powershell
@@ -204,6 +234,8 @@ through the desktop native Save As dialog.
   licensed dataset and train a model locally before using that feature.
 - The optional mobile app requires a reachable, configured backend and is not
   a standalone AI service.
+- The Render version cannot control the user's local Windows computer and
+  has temporary storage on the included free plan.
 - The public repository intentionally has no license until the owner selects
   one.
 

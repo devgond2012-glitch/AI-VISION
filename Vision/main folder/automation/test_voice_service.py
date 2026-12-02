@@ -129,6 +129,13 @@ class VoiceSynthesisTests(unittest.TestCase):
         with self.assertRaisesRegex(VoiceSynthesisError, "No Windows voices"):
             synthesize_speech("Hello")
 
+    def test_reports_unavailable_windows_runtime_in_hosted_environments(self):
+        with patch.object(voice_service, "SpeechSynthesizer", None):
+            with self.assertRaisesRegex(
+                VoiceSynthesisError, "unavailable in the hosted web app"
+            ):
+                voice_service.get_available_voices()
+
     def test_rejects_invalid_generated_wav(self):
         FakeSpeechSynthesizer.audio_bytes = b"not a wav file"
 

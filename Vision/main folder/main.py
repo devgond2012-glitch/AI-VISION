@@ -1,4 +1,5 @@
 from io import BytesIO
+import hmac
 import subprocess
 import sys
 
@@ -8,6 +9,7 @@ import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from dotenv import load_dotenv
 from flask import (
     Flask,
@@ -105,6 +107,56 @@ app = Flask(
     static_folder=str(static_folder),
 )
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
+
+
+def hosted_web_enabled():
+    return os.getenv("VISION_HOSTED_WEB", "").strip().casefold() in {
+        "1", "true", "yes",
+    }
+
+
+@app.before_request
+def require_hosted_login():
+    if not hosted_web_enabled() or request.endpoint == "health":
+        return None
+
+    username = os.getenv("VISION_WEB_USERNAME", "")
+    password = os.getenv("VISION_WEB_PASSWORD", "")
+    if not username or not password:
+        return jsonify({"error": "Hosted login credentials are not configured."}), 503
+
+    authorization = request.authorization
+    if (
+        authorization
+        and authorization.type.casefold() == "basic"
+        and authorization.username is not None
+        and authorization.password is not None
+        and hmac.compare_digest(
+            authorization.username.encode("utf-8"), username.encode("utf-8")
+        )
+        and hmac.compare_digest(
+            authorization.password.encode("utf-8"), password.encode("utf-8")
+        )
+    ):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("Origin", "")
+            parsed_origin = urlsplit(origin)
+            if (
+                parsed_origin.scheme.casefold() not in {"http", "https"}
+                or not parsed_origin.netloc
+                or parsed_origin.netloc.casefold() != request.host.casefold()
+            ):
+                return jsonify({"error": "Cross-origin changes are not allowed."}), 403
+        return None
+
+    response = app.response_class(status=401)
+    response.headers["WWW-Authenticate"] = 'Basic realm="Vision AI"'
+    return response
+
+
+@app.get("/health")
+def health():
+    return jsonify({"ok": True})
 
 
 @app.errorhandler(413)
@@ -389,6 +441,13 @@ def image_status():
 
 @app.route("/live/command", methods=["POST"])
 def live_command_route():
+    if hosted_web_enabled():
+        return jsonify({
+            "error": (
+                "Live PC controls are unavailable in the hosted browser app. "
+                "Use the Windows desktop app for local computer controls."
+            )
+        }), 403
     data = request.get_json(silent=True) or {}
     text = str(data.get("text", "")).strip()
     session_id = str(data.get("session_id", "default")).strip() or "default"
@@ -475,6 +534,10 @@ def voice_options_route():
 
 @app.route("/voice/transcribe", methods=["POST"])
 def offline_voice_transcribe_route():
+    if hosted_web_enabled():
+        return jsonify({
+            "error": "Offline Whisper transcription is available in the Windows desktop app only."
+        }), 503
     audio_file = request.files.get("audio")
     if audio_file is None:
         return jsonify({"error": "Record audio with the microphone and try again."}), 400
@@ -561,6 +624,13 @@ def process_chat_message(
             request_options["image_attachments"] = image_attachments
         return {"reply": ask_groq(user, session_id, **request_options)}
     if WORKSPACE_STRUCTURE_PATTERN.search(user):
+        if hosted_web_enabled():
+            return {
+                "reply": (
+                    "The hosted browser version cannot inspect files on your "
+                    "computer. Use the Windows desktop app for local workspace inspection."
+                )
+            }
         try:
             workspace_root = resolve_workspace_root()
             if workspace_root is None:
@@ -578,9 +648,10 @@ def process_chat_message(
 
     if memory_enabled:
         auto_learn_user_message(user, session_id)
-    utility_result = handle_utility_command(user)
-    if utility_result is not None:
-        return utility_result
+    if not hosted_web_enabled():
+        utility_result = handle_utility_command(user)
+        if utility_result is not None:
+            return utility_result
     youtube_url = find_youtube_url(user)
     if youtube_url:
         try:
@@ -595,14 +666,14 @@ def process_chat_message(
             "reply": "Maine video ke captions se ye seekha aur aapke learning notes mein save kiya:\n\n"
             + summary
         }
-    vexa_result = handle_vexa_command(user)
+    vexa_result = None if hosted_web_enabled() else handle_vexa_command(user)
 
     if vexa_result:
      print("VEXA COMMAND DETECTED:", user)
      print("VEXA RESPONSE:", vexa_result)
      return vexa_result
    
-    open_result = handle_open_command(user)
+    open_result = None if hosted_web_enabled() else handle_open_command(user)
     if open_result:
         return open_result
 

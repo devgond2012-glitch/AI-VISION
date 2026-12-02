@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import os
 import requests
 from groq import Groq
 
@@ -48,6 +49,15 @@ Help with coding, study, writing, planning, troubleshooting and conversation. Ne
 Complete the requested answer. Do not stop mid-sentence, mid-list, or after an unfinished question.
 Address the user respectfully as Sir when appropriate.
 """
+    if os.getenv("VISION_HOSTED_WEB", "").strip().casefold() in {
+        "1", "true", "yes",
+    }:
+        system_prompt += (
+            "\nThis hosted browser version cannot access the user's local computer, "
+            "open local apps, control the PC, or inspect local files. Never claim "
+            "to have performed those actions; explain that the Windows desktop app "
+            "is required for them."
+        )
     messages = [{"role": "system", "content": system_prompt}]
     messages.extend(get_history(session_id)[-4:])
     if memory_enabled:

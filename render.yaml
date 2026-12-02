@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: vision-ai-dashboard
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: VISION_HOSTED_WEB
+        value: "true"
+      - key: VISION_WEB_USERNAME
+        sync: false
+      - key: VISION_WEB_PASSWORD
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: VISION_DATA_DIR
+        value: /tmp/vision-data

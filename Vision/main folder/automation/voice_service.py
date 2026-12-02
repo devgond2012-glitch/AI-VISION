@@ -5,8 +5,12 @@ import wave
 from io import BytesIO
 from pathlib import Path
 
-from winrt.windows.media.speechsynthesis import SpeechSynthesizer
-from winrt.windows.storage.streams import DataReader
+try:
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    from winrt.windows.storage.streams import DataReader
+except ImportError:
+    SpeechSynthesizer = None
+    DataReader = None
 
 
 # ==========================================
@@ -71,6 +75,10 @@ def sanitize_text_for_speech(text: str) -> str:
 # ==========================================
 
 def get_available_voices():
+    if SpeechSynthesizer is None:
+        raise VoiceSynthesisError(
+            "Native Windows speech synthesis is unavailable in the hosted web app."
+        )
     try:
         return list(SpeechSynthesizer.all_voices)
     except Exception as error:

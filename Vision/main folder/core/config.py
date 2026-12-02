@@ -13,6 +13,10 @@ if IS_FROZEN:
     APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Vision"
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     BASE_DIR = str(APP_DATA_DIR)
+elif os.getenv("VISION_DATA_DIR"):
+    APP_DATA_DIR = Path(os.environ["VISION_DATA_DIR"]).expanduser().resolve()
+    APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BASE_DIR = str(APP_DATA_DIR)
 else:
     BASE_DIR = os.path.abspath(os.path.join(MAIN_DIR, os.pardir))
     APP_DATA_DIR = Path(BASE_DIR)
