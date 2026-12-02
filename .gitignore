@@ -1,0 +1,149 @@
+# Secrets and local environment files. Keep example templates publishable.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+.secrets/
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Python environments, bytecode, and test/tool caches
+**/__pycache__/
+*$py.class
+*.py[cod]
+*.so
+.Python
+**/.venv/
+**/venv/
+**/env/
+.envrc
+.pixi/
+.pdm-python
+.pdm-build/
+__pypackages__/
+conda-meta/
+*.egg
+*.egg-info/
+.installed.cfg
+MANIFEST
+.pytest_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+.tox/
+.nox/
+.coverage*
+htmlcov/
+coverage.xml
+*.mo
+*.pot
+.hypothesis/
+.ipynb_checkpoints/
+profile_default/
+ipython_config.py
+cython_debug/
+pip-log.txt
+pip-delete-this-directory.txt
+*.manifest
+
+# JavaScript, Flutter, and Android generated files
+**/node_modules/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.gradle/
+**/local.properties
+**/key.properties
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/.idea/
+*.iml
+
+# Build and packaging output (keep *.spec build recipes)
+**/build/
+**/dist/
+**/release/
+*.exe
+*.dll
+*.pyd
+*.whl
+*.egg-info/
+
+# Runtime data, logs, temporary files, and generated media
+**/chat_history.json
+**/memory.json
+Vision/vision_backend/vision.db
+db.sqlite3
+db.sqlite3-journal
+**/*.log
+logs/
+pip-wheel-metadata/
+celerybeat-schedule*
+celerybeat.pid
+.scrapy/
+.pybuilder/
+target/
+docs/_build/
+/site/
+.cache/
+.streamlit/secrets.toml
+local_settings.py
+instance/
+.webassets-cache/
+.pypirc
+.abstra/
+tempCodeRunnerFile.py
+*.rdb
+*.aof/
+Vision/generated/
+Vision/generated_tools/
+Vision/Jarvis/generated_tools/
+**/*.wav
+**/*.mp3
+**/*.mp4
+**/*.webm
+**/*.tmp
+**/*.bak
+**/*.swp
+
+# Local or unlicensed datasets and downloadable model assets
+Vision/House_Data.csv
+Vision/practical/*.csv
+Vision/Gesture tech/hand_landmarker.task
+
+# Local workspaces and incomplete/unrelated copies
+.vscode/
+**/.vscode/
+.idea/
+Vision.code-workspace
+project-files.txt
+/app/
+/backend/
+Vision/unwanted/
+Vision/Vision/
+
+# OneDrive placeholders that could not be read during this release audit.
+# Remove these exact rules after choosing "Always keep on this device" and
+# confirming that the files can be read locally.
+Vision/api/README.md
+Vision/api/requirements.txt
+Vision/api/run_api.bat
+Vision/main folder/main.spec
+
+# This reference mockup contains personal details and is not an app screenshot.
+Vision/templates/AI Vision Holographic Command Center (1).png
+
+# OS metadata
+Thumbs.db
+.DS_Store

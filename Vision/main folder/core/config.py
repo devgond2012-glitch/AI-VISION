@@ -1,0 +1,62 @@
+import os
+import sys
+from pathlib import Path
+from dotenv import load_dotenv
+
+# BASE_DIR is the root of the Vision project
+CORE_DIR = os.path.abspath(os.path.dirname(__file__))
+MAIN_DIR = os.path.abspath(os.path.join(CORE_DIR, os.pardir))
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", os.path.join(MAIN_DIR, os.pardir))).resolve()
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+if IS_FROZEN:
+    APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Vision"
+    APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BASE_DIR = str(APP_DATA_DIR)
+else:
+    BASE_DIR = os.path.abspath(os.path.join(MAIN_DIR, os.pardir))
+    APP_DATA_DIR = Path(BASE_DIR)
+
+# Locate and load the environment file from main folder or project root
+ENV_CANDIDATES = [
+    str(APP_DATA_DIR / ".env.local"),
+    os.path.join(MAIN_DIR, ".env.local"),
+    os.path.join(BASE_DIR, ".env.local"),
+    os.path.join(MAIN_DIR, ".env"),
+    os.path.join(BASE_DIR, ".env"),
+]
+ENV_FILE = next((path for path in ENV_CANDIDATES if os.path.isfile(path)), None)
+if ENV_FILE:
+    load_dotenv(dotenv_path=ENV_FILE)
+
+OUTPUT_DIR = os.path.join(BASE_DIR, "generated")
+MEMORY_FILE = os.path.join(BASE_DIR, "memory.json")
+MODEL_FILE = os.path.join(BASE_DIR, "model.pkl")
+WHISPER_MODEL_PATH = Path(
+    os.getenv(
+        "VISION_WHISPER_MODEL",
+        RESOURCE_DIR / "models" / "whisper" / "base.pt"
+        if IS_FROZEN
+        else Path.home() / ".cache" / "whisper" / "base.pt",
+    )
+).resolve()
+MAX_HISTORY_MESSAGES = 6
+MAX_PROMPT_CHARS = int(os.getenv("MAX_PROMPT_CHARS", "60000"))
+MAX_SEARCH_CONTEXT_CHARS = int(os.getenv("MAX_SEARCH_CONTEXT_CHARS", "16000"))
+MAX_LEARNED_NOTE_CHARS = int(os.getenv("MAX_LEARNED_NOTE_CHARS", "4000"))
+
+GROQ_KEY = os.getenv("GROQ_API_KEY")
+OPENAI_KEY = os.getenv("OPENAI_API_KEY")
+_hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN")
+HF_TOKEN = (
+    _hf_token
+    if _hf_token and not _hf_token.lower().startswith(("your_", "replace", "<"))
+    else None
+)
+HF_IMAGE_MODEL = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
+TAVILY_KEY = os.getenv("TAVILY_API_KEY")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+AI_MAX_COMPLETION_TOKENS = int(os.getenv("AI_MAX_COMPLETION_TOKENS", "4096"))
+
+os.makedirs(OUTPUT_DIR, exist_ok=True)
