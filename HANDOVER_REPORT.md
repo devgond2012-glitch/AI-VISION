@@ -49,12 +49,13 @@ Updated: 2026-12-05
 
 - **GitHub publication:** the reviewed changes are committed locally as
   `e8d07eb81c36a7442e0be43647de0f41f160a934`, but not pushed. Two report-only
-  refresh commits record the publication attempts. Local `main` is three
+  refresh commits and one manual-push status update record the publication
+  attempts. Local `main` is four
   commits ahead of remote `main` at
   `8fde15705d1786235b75c222ab7b53c9fe85ed23`. The first push failed because
   the auth prompt was unavailable; the second failed the same way after the
-  owner indicated authentication was ready. No further retry will be made
-  without new user direction.
+  owner indicated authentication was ready. The owner chose to push manually;
+  no further push attempt will be made from this session.
 - **Render deployment:** service is already live at the existing commit
   `8fde157`. Public URL: <https://vision-ai-dashboard.onrender.com>.
   `/health` returned `200 {"ok":true}` on the last check (one earlier request
@@ -79,7 +80,7 @@ Updated: 2026-12-05
 - Branch: `main`.
 - Latest implementation commit: `e8d07eb81c36a7442e0be43647de0f41f160a934`
   (`Fix Live voice, screen capture, and web search`), followed by two local
-  report-only refresh commits.
+  report-only refresh commits and one manual-push status update.
 - Remote: <https://github.com/devgond2012-glitch/AI-VISION>.
 - Remote `main` remains at `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
 - Commit `e8d07eb` contains reviewed source, tests, `.gitignore`, Render
@@ -88,6 +89,7 @@ Updated: 2026-12-05
   after this status refresh commit.
 - Two `git push origin main` attempts failed because the credential prompt
   was unavailable, including one after the owner indicated auth was ready.
+  The owner elected to push manually from an authenticated terminal.
 - No tracked deletions were found. No `.env` files or `app/backend` paths are
   tracked. Do not inspect, stage, or modify the protected `app/backend`
   reparse-point tree.
@@ -116,10 +118,9 @@ Updated: 2026-12-05
 
 ## EXACT NEXT ACTION
 
-GitHub authentication still fails in this tool session. The user must choose
-whether to repair Git Credential Manager and explicitly authorize another
-push attempt, push the existing local commits manually, or leave them local.
-Do not retry or request credentials in chat. The owner must also add
+The owner chose to push manually. Run `git push origin main` in an
+authenticated terminal; it will publish all four local commits. Do not retry
+or request credentials in chat. The owner must also add
 `OPENAI_API_KEY` (and optionally `TAVILY_API_KEY`) directly in Render
 Dashboard → `vision-ai-dashboard` → Environment; never paste values into
 chat. Verify the resulting deployment and `/health` endpoint.
@@ -137,10 +138,10 @@ provider, and search work without a reproducible failure.
 > desktop wrapper, separate FastAPI/Flutter components, Git history, and all
 > local changes. Do not read or publish `.env` files; do not inspect or touch
 > the protected `app/backend` reparse-point tree. Local `main` contains the
-> implementation commit `e8d07eb` and two report-only commits; remote `main`
-> remains at `8fde157`. Two normal push attempts failed because the GitHub
-> auth prompt was unavailable. Do not retry until the user chooses the next
-> secure publishing path.
+> implementation commit `e8d07eb`, two report-only commits, and a manual-push
+> status update; remote `main` remains at `8fde157`. Two normal push attempts
+> failed because the GitHub auth prompt was unavailable. The owner chose to
+> push manually from an authenticated terminal; do not retry from the agent.
 > Render's existing app is
 > `https://vision-ai-dashboard.onrender.com`; new changes are not deployed.
 > The owner must enter Render API keys directly; never request or transmit
