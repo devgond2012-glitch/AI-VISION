@@ -37,15 +37,16 @@ estimates about 10% remains.
 ## Git and publication
 
 - Branch: `main`; implementation commit is
-  `e8d07eb81c36a7442e0be43647de0f41f160a934`, followed by a report-only
-  refresh commit. Remote `origin/main` remains at
+  `e8d07eb81c36a7442e0be43647de0f41f160a934`, followed by two local
+  report-only refresh commits. Local `main` is three commits ahead of remote
+  `origin/main`, which remains at
   `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
 - Remote: `https://github.com/devgond2012-glitch/AI-VISION`.
-- All 26 reviewed files, including `.gitignore`, are committed locally; the
-  report-only refresh records the failed push and current handover state.
-- The worktree is clean after the follow-up commit.
-- The first push failed because GitHub authentication could not prompt. The
-  owner has since confirmed authentication is ready; no retry has been made.
+- All 26 reviewed files, including `.gitignore`, are committed locally.
+- Two normal push attempts failed because the GitHub credential prompt could
+  not open; the second failed even after the owner indicated auth was ready.
+  No further retry will be made without new user direction.
+- The worktree is clean after this status refresh commit.
 - No tracked files are deleted. No `.env` or `app/backend` paths are tracked.
 
 ## Render
@@ -62,8 +63,8 @@ estimates about 10% remains.
 
 ## Remaining / next action
 
-1. Push `main` normally (no force), then verify the remote has both local
-   commits.
+1. Resolve GitHub authentication in VS Code/Git Credential Manager, or push
+   the existing local commits manually. Do not send a credential in chat.
 2. Owner adds `OPENAI_API_KEY` in Render Environment settings (and
    `TAVILY_API_KEY` if desired), without sharing the values in chat.
 3. Verify the resulting GitHub commit, Render deploy, and public health URL.
