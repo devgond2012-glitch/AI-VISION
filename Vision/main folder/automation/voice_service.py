@@ -100,7 +100,7 @@ def print_available_voices():
 # SELECT VOICE (MICROSOFT RAVI WITH FALLBACKS)
 # ==========================================
 
-def get_selected_voice(voice_id=None):
+def get_selected_voice(voice_id=None, language=None):
     voices = get_available_voices()
 
     if voice_id:
@@ -110,6 +110,20 @@ def get_selected_voice(voice_id=None):
         raise VoiceSynthesisError(
             "The selected Windows voice is no longer available. Choose another voice in Settings."
         )
+
+    if language:
+        language_matches = [
+            voice for voice in voices
+            if voice.language.casefold() == language.casefold()
+        ]
+        if language_matches:
+            preferred_name = (
+                "kalpana" if language.casefold() == "hi-in" else "ravi"
+            )
+            for voice in language_matches:
+                if preferred_name in voice.display_name.casefold():
+                    return voice
+            return language_matches[0]
 
     # 1. Exact match for Microsoft Ravi en-IN
     for voice in voices:
@@ -170,7 +184,7 @@ def validate_wav(audio_bytes):
 # CORE SPEECH SYNTHESIS (SSML + PROSODY RATE)
 # ==========================================
 
-def synthesize_speech(text, voice_id=None, speaking_rate=0):
+def synthesize_speech(text, voice_id=None, speaking_rate=0, language=None):
     """
     Returns generated WAV audio as bytes using native Windows Speech Synthesis.
     Explicitly uses Microsoft Ravi via SSML with natural speaking rate (+18%).
@@ -183,6 +197,10 @@ def synthesize_speech(text, voice_id=None, speaking_rate=0):
         or not -15 <= speaking_rate <= 15
     ):
         raise ValueError("Speaking rate must be a whole number from -15 to 15.")
+    if language is not None and (
+        not isinstance(language, str) or language not in {"en-IN", "hi-IN"}
+    ):
+        raise ValueError("Language must be en-IN or hi-IN.")
 
     cleaned_text = sanitize_text_for_speech(text)
     if not cleaned_text:
@@ -199,7 +217,7 @@ def synthesize_speech(text, voice_id=None, speaking_rate=0):
         reader = None
         try:
             synthesizer = SpeechSynthesizer()
-            selected_voice = get_selected_voice(voice_id)
+            selected_voice = get_selected_voice(voice_id, language=language)
             voice_name = selected_voice.display_name if selected_voice else VOICE_NAME
             voice_lang = selected_voice.language if selected_voice else VOICE_LANGUAGE
             rate = f"{speaking_rate:+d}%" if speaking_rate else SPEAKING_RATE

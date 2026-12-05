@@ -97,6 +97,7 @@ target/
 docs/_build/
 /site/
 .cache/
+
 .streamlit/secrets.toml
 local_settings.py
 instance/
@@ -147,3 +148,19 @@ Vision/templates/AI Vision Holographic Command Center (1).png
 # OS metadata
 Thumbs.db
 .DS_Store
+
+# Flutter
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# Android generated files
+**/.gradle/
+**/local.properties
+
+# Node generated files
+node_modules/
+
+# Generated cache
+.cache/

@@ -10,8 +10,11 @@ MAX_LEARNED_NOTE_CHARS = 6000
 YOUTUBE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YOUTUBE_URL_PATTERN = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 SECRET_PATTERN = re.compile(
-    r"(?i)\b(?:api[\s_-]*key|private[\s_-]*key|(?:access[\s_-]*)?token|"
-    r"password|passwd|secret|authorization|bearer)\b\s*(?::|=|\bis\b)\s*\S+"
+    r"(?i)(?:\b(?:api[\s_-]*key|private[\s_-]*key|(?:access[\s_-]*)?token|"
+    r"password|passwd|secret|authorization|bearer)\b\s*(?::|=|\bis\b)\s*\S+|"
+    r"\b(?:gsk_[A-Za-z0-9]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|"
+    r"hf_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9_]{30,}|"
+    r"tvly-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16})\b)"
 )
 QUESTION_OR_COMMAND_PATTERN = re.compile(
     r"(?i)^(?:please\s+)?(?:what|how|why|who|where|when|can you|could you|"
@@ -136,17 +139,9 @@ def auto_learn_user_message(text, session_id):
         r"yaad\s+rakh(?:na)?(?:\s+ki)?|save\s+this)\s*[:,-]?\s*(.{3,1000})$",
         text,
     )
-    if match:
-        note = match.group(1).strip()
-    elif (
-        len(text) >= 24
-        and "?" not in text
-        and not QUESTION_OR_COMMAND_PATTERN.search(text)
-        and INFORMATION_HINT_PATTERN.search(text)
-    ):
-        note = text
-    else:
+    if not match:
         return False
+    note = match.group(1).strip()
 
     save_learned_exchange(
         "global",

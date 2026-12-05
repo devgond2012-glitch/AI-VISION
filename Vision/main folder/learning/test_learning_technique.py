@@ -77,7 +77,22 @@ class LearningTechniqueTests(unittest.TestCase):
         learn_profile.assert_not_called()
         save_note.assert_not_called()
 
-    def test_informative_statement_is_learned_but_question_is_not(self):
+    def test_bare_provider_token_is_not_saved_as_memory(self):
+        dummy_token = "sk-" + ("A" * 28)
+        with (
+            patch("learning.learner.learn_user_profile") as learn_profile,
+            patch("learning.learner.save_learned_exchange") as save_note,
+        ):
+            learned = auto_learn_user_message(
+                f"Remember this: {dummy_token}",
+                "session-1",
+            )
+
+        self.assertFalse(learned)
+        learn_profile.assert_not_called()
+        save_note.assert_not_called()
+
+    def test_ordinary_informative_statement_is_not_saved_as_global_memory(self):
         with (
             patch("learning.learner.learn_user_profile"),
             patch("learning.learner.save_learned_exchange") as save_note,
@@ -87,12 +102,8 @@ class LearningTechniqueTests(unittest.TestCase):
                 "session-1",
             )
 
-        self.assertTrue(learned)
-        save_note.assert_called_once_with(
-            "global",
-            "User-provided information",
-            "The Vision assistant is designed to use Roman Hinglish by default.",
-        )
+        self.assertFalse(learned)
+        save_note.assert_not_called()
 
         with (
             patch("learning.learner.learn_user_profile"),

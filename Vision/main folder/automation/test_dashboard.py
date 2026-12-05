@@ -21,7 +21,7 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn('aria-label="Start voice input" aria-pressed="false"', page)
         self.assertIn('data-assistant-state="listening"', page)
         self.assertIn('data-assistant-state="speaking"', page)
-        self.assertIn("Preparing local Windows voice", page)
+        self.assertIn("Preparing speech", page)
         self.assertIn('src="/static/vision-eye.svg"', page)
         self.assertNotIn('class="brand-mark"', page)
         self.assertNotIn('>V</div>', page)
@@ -64,6 +64,32 @@ class DashboardRouteTests(unittest.TestCase):
             memory_enabled=False,
             model_provider="openai",
         )
+
+    def test_chat_rejects_unsupported_provider_instead_of_defaulting(self):
+        with patch("main.process_chat_message") as process_message:
+            response = self.client.post(
+                "/chat",
+                json={"message": "Hello", "model": ["groq"]},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("provider", response.json["error"].lower())
+        process_message.assert_not_called()
+
+    def test_live_rejects_unsupported_provider_before_local_action(self):
+        with (
+            patch("main.handle_live_command") as handle_live,
+            patch("main.process_chat_message") as process_message,
+        ):
+            response = self.client.post(
+                "/live/command",
+                json={"text": "open notepad", "model": ["groq"]},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("provider", response.json["error"].lower())
+        handle_live.assert_not_called()
+        process_message.assert_not_called()
 
     @patch("main.handle_live_command", return_value=None)
     @patch("main.process_chat_message", return_value={"reply": "Ready"})
@@ -119,6 +145,40 @@ class DashboardRouteTests(unittest.TestCase):
             memory_enabled=False,
         )
         auto_learn.assert_not_called()
+
+    def test_openai_request_failure_names_the_selected_provider(self):
+        messages = [{"role": "user", "content": "Hello"}]
+        with (
+            patch.object(llm_service, "OPENAI_KEY", "configured"),
+            patch.object(llm_service, "requires_live_search", return_value=False),
+            patch.object(llm_service, "should_search_web", return_value=False),
+            patch.object(llm_service, "build_messages", return_value=messages),
+            patch.object(
+                llm_service, "ask_openai", side_effect=RuntimeError("private detail")
+            ),
+        ):
+            reply = llm_service.ask_groq(
+                "Hello", auto_search=False, model_provider="openai"
+            )
+
+        self.assertIn("OpenAI", reply)
+        self.assertNotIn("private detail", reply)
+
+    def test_groq_request_failure_names_the_selected_provider(self):
+        messages = [{"role": "user", "content": "Hello"}]
+        with (
+            patch.object(llm_service, "client", object()),
+            patch.object(llm_service, "requires_live_search", return_value=False),
+            patch.object(llm_service, "should_search_web", return_value=False),
+            patch.object(llm_service, "build_messages", return_value=messages),
+            patch.object(
+                llm_service, "ask_groq_model", side_effect=RuntimeError("private detail")
+            ),
+        ):
+            reply = llm_service.ask_groq("Hello", auto_search=False)
+
+        self.assertIn("Groq", reply)
+        self.assertNotIn("private detail", reply)
 
     def test_memory_off_excludes_saved_user_notes(self):
         with (

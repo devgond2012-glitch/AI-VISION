@@ -87,7 +87,16 @@ class VoiceSynthesisTests(unittest.TestCase):
             display_name="Alternate Voice",
             language="en-US",
         )
-        FakeSpeechSynthesizer.all_voices = [default_voice, alternate_voice]
+        hindi_voice = SimpleNamespace(
+            id="kalpana-id",
+            display_name="Microsoft Kalpana",
+            language="hi-IN",
+        )
+        FakeSpeechSynthesizer.all_voices = [
+            default_voice,
+            alternate_voice,
+            hindi_voice,
+        ]
         FakeSpeechSynthesizer.default_voice = default_voice
         FakeSpeechSynthesizer.audio_bytes = create_wav_audio()
         FakeSpeechSynthesizer.instance = None
@@ -115,6 +124,14 @@ class VoiceSynthesisTests(unittest.TestCase):
     def test_default_rate_uses_neutral_ssml_prosody(self):
         synthesize_speech("Hello")
         self.assertIn(f'<prosody rate="{SPEAKING_RATE}">', FakeSpeechSynthesizer.instance.ssml)
+
+    def test_hindi_language_prefers_an_installed_hindi_voice(self):
+        synthesize_speech("Namaste", language="hi-IN")
+
+        self.assertEqual(
+            FakeSpeechSynthesizer.instance.voice.id,
+            "kalpana-id",
+        )
 
     def test_rejects_unavailable_voice_and_invalid_speaking_rate(self):
         with self.assertRaisesRegex(VoiceSynthesisError, "no longer available"):

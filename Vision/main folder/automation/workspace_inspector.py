@@ -1,5 +1,4 @@
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -8,72 +7,73 @@ from core.config import BASE_DIR
 
 EXCLUDED_DIRECTORIES = {
     ".git",
+    ".cache",
+    ".dart_tool",
+    ".gradle",
+    ".idea",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
+    ".secrets",
     ".tox",
     ".venv",
+    ".vscode",
     "__pycache__",
     "build",
+    "data",
+    "dataset",
+    "datasets",
     "dist",
     "generated",
+    "generated_tools",
+    "instance",
+    "logs",
     "node_modules",
+    "personal_data",
+    "private",
+    "secrets",
     "target",
+    "uploads",
+    "user_data",
     "venv",
-}
-SOURCE_EXTENSIONS = {
-    ".bat",
-    ".c",
-    ".cc",
-    ".cpp",
-    ".cs",
-    ".css",
-    ".go",
-    ".h",
-    ".hpp",
-    ".html",
-    ".ini",
-    ".java",
-    ".js",
-    ".jsx",
-    ".json",
-    ".md",
-    ".ps1",
-    ".py",
-    ".pyi",
-    ".rs",
-    ".sh",
-    ".spec",
-    ".sql",
-    ".toml",
-    ".ts",
-    ".tsx",
-    ".txt",
-    ".vue",
-    ".xml",
-    ".yaml",
-    ".yml",
 }
 PRIVATE_FILE_NAMES = {
     "chat_history.json",
     "credentials.json",
     "id_ed25519",
     "id_rsa",
+    "key.properties",
+    "local.properties",
     "memory.json",
+    ".npmrc",
+    ".pypirc",
     "secrets.json",
     "token.json",
 }
-PRIVATE_FILE_SUFFIXES = {".db", ".key", ".pem", ".pfx", ".p12", ".sqlite"}
-MAX_SOURCE_FILES = 150
-MAX_SOURCE_FILE_BYTES = 512 * 1024
-MAX_TOTAL_SOURCE_BYTES = 2 * 1024 * 1024
+PRIVATE_FILE_SUFFIXES = {
+    ".csv",
+    ".db",
+    ".doc",
+    ".docx",
+    ".jks",
+    ".keystore",
+    ".key",
+    ".log",
+    ".mp3",
+    ".mp4",
+    ".pem",
+    ".p12",
+    ".pdf",
+    ".pfx",
+    ".sqlite",
+    ".sqlite3",
+    ".tmp",
+    ".wav",
+    ".webm",
+    ".xls",
+    ".xlsx",
+}
 MAX_TREE_ENTRIES = 5_000
-
-_SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(\b(?:(?:api[_-]?|[a-z0-9]+[_-])?key|access[_-]?token|"
-    r"auth[_-]?token|client[_-]?secret|password|passwd|secret|token)"
-    r"\b\s*[:=]\s*)(['\"])(.*?)(\2)"
-)
 
 
 class WorkspaceUnavailableError(RuntimeError):
@@ -114,24 +114,12 @@ def _is_private_file(path):
     )
 
 
-def _is_source_file(path):
-    return path.suffix.casefold() in SOURCE_EXTENSIONS and not _is_private_file(path)
-
-
-def _redact_secrets(source):
-    return _SECRET_ASSIGNMENT.sub(
-        lambda match: f'{match.group(1)}{match.group(2)}[REDACTED]{match.group(4)}',
-        source,
-    )
-
-
 def build_workspace_snapshot(workspace_root):
     root = Path(workspace_root).resolve(strict=True)
     if not root.is_dir():
         raise WorkspaceUnavailableError("Vision workspace ek folder nahi hai.")
 
     tree_lines = [f"{root.name}/"]
-    source_paths = []
     unreadable_paths = []
     tree_truncated = False
 
@@ -151,7 +139,7 @@ def build_workspace_snapshot(workspace_root):
         directories[:] = sorted(
             directory
             for directory in directories
-            if directory not in EXCLUDED_DIRECTORIES
+            if directory.casefold() not in EXCLUDED_DIRECTORIES
             and not (current_path / directory).is_symlink()
         )
         filenames.sort()
@@ -172,60 +160,21 @@ def build_workspace_snapshot(workspace_root):
                 tree_truncated = True
                 break
 
-            relative_path = path.relative_to(root)
             tree_lines.append(f"{'  ' * depth}{filename}")
-            if _is_source_file(path):
-                source_paths.append((relative_path.as_posix(), path))
         if tree_truncated:
             break
 
-    files = []
-    included_bytes = 0
-    omitted_files = 0
-    for source_index, (relative_path, path) in enumerate(source_paths):
-        if len(files) >= MAX_SOURCE_FILES:
-            omitted_files += len(source_paths) - source_index
-            break
-
-        try:
-            file_size = path.stat().st_size
-            if file_size > MAX_SOURCE_FILE_BYTES:
-                omitted_files += 1
-                continue
-            source = _redact_secrets(path.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeError):
-            omitted_files += 1
-            unreadable_paths.append(relative_path)
-            continue
-
-        source_bytes = len(source.encode("utf-8"))
-        if included_bytes + source_bytes > MAX_TOTAL_SOURCE_BYTES:
-            omitted_files += len(source_paths) - source_index
-            break
-        included_bytes += source_bytes
-        files.append(
-            {
-                "path": relative_path,
-                "content": source,
-                "lines": source.count("\n")
-                + int(bool(source) and not source.endswith("\n")),
-            }
-        )
-
     root_name = root.name
-    source_count = len(source_paths)
+    entry_count = len(tree_lines) - 1
     notes = []
     if tree_truncated:
         notes.append(f"Folder tree {MAX_TREE_ENTRIES} entries par limit hua.")
-    if omitted_files:
-        notes.append(f"{omitted_files} source files size/limit ki wajah se omit hue.")
     if unreadable_paths:
-        notes.append(f"{len(unreadable_paths)} files/directories read nahi ho sake.")
+        notes.append(f"{len(unreadable_paths)} folder entries read nahi ho sake.")
 
     reply = (
         f"**{root_name} project structure ready hai.** "
-        f"Tree mein {len(tree_lines) - 1} entries hain; "
-        f"{len(files)} source/config files ka code neeche line-by-line diya hai."
+        f"Tree mein {entry_count} entries hain. Source file contents include nahi kiye gaye."
     )
     if notes:
         reply += " " + " ".join(notes)
@@ -233,11 +182,8 @@ def build_workspace_snapshot(workspace_root):
     return {
         "root_name": root_name,
         "tree": "\n".join(tree_lines),
-        "files": files,
-        "source_file_count": source_count,
-        "included_file_count": len(files),
-        "omitted_file_count": omitted_files,
+        "entry_count": entry_count,
         "unreadable_count": len(unreadable_paths),
-        "truncated": tree_truncated or bool(omitted_files),
+        "truncated": tree_truncated,
         "reply": reply,
     }

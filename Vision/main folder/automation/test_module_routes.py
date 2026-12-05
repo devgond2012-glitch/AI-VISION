@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import core.memory_store as memory_store
 from ai_engine import llm_service
+from ai_engine import web_search
 import main
 from automation import pdf_tool
 from docx import Document
@@ -31,6 +32,108 @@ class ModuleRouteTests(unittest.TestCase):
                 self.assertIn('id="module-view"', page)
                 self.assertIn('data-route="memory"', page)
                 self.assertIn("module-app.js", page)
+
+    def test_home_selects_openai_when_it_is_the_only_configured_provider(self):
+        with (
+            patch.object(main, "GROQ_KEY", None),
+            patch.object(main, "OPENAI_KEY", "configured"),
+            patch.object(main, "check_image_engine", return_value={"configured": False}),
+        ):
+            response = self.client.get("/")
+
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('const groqAvailable = false;', page)
+        self.assertIn('const openAIAvailable = true;', page)
+        self.assertIn('const searchConfigured = true;', page)
+        self.assertIn('const defaultModel = openAIAvailable ? "openai"', page)
+        self.assertIn('option value="groq" disabled', page)
+
+    @patch("main.ask_groq", return_value="The screen shows a spreadsheet.")
+    @patch("main.process_attachment")
+    @patch("main.handle_live_command", return_value=None)
+    def test_live_command_forwards_a_screen_image_to_openai_without_history(
+        self, handle_live, process_attachment, ask_groq
+    ):
+        process_attachment.return_value = SimpleNamespace(
+            kind="image",
+            image_data_url="data:image/jpeg;base64,c2NyZWVu",
+        )
+        with patch.object(main, "OPENAI_KEY", "configured"):
+            response = self.client.post(
+                "/live/command",
+                data={
+                    "text": "What is on my screen?",
+                    "session_id": "live-session",
+                    "model": "openai",
+                    "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
+                },
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json,
+            {"reply": "The screen shows a spreadsheet."},
+        )
+        handle_live.assert_called_once_with("What is on my screen?", "live-session")
+        ask_groq.assert_called_once_with(
+            "What is on my screen?",
+            "live-session",
+            voice_mode=True,
+            auto_search=False,
+            memory_enabled=False,
+            model_provider="openai",
+            image_attachments=["data:image/jpeg;base64,c2NyZWVu"],
+            include_history=False,
+        )
+
+    @patch("main.ask_groq")
+    @patch("main.process_attachment")
+    @patch("main.handle_live_command", return_value=None)
+    def test_live_screen_analysis_reports_missing_openai_key(
+        self, handle_live, process_attachment, ask_groq
+    ):
+        process_attachment.return_value = SimpleNamespace(
+            kind="image",
+            image_data_url="data:image/jpeg;base64,c2NyZWVu",
+        )
+        with patch.object(main, "OPENAI_KEY", None):
+            response = self.client.post(
+                "/live/command",
+                data={
+                    "text": "What is on my screen?",
+                    "model": "openai",
+                    "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
+                },
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("OPENAI_API_KEY", response.json["error"])
+        handle_live.assert_not_called()
+        ask_groq.assert_not_called()
+
+    @patch("main.process_attachment")
+    @patch("main.handle_live_command")
+    def test_live_screen_analysis_rejects_oversized_frame(
+        self, handle_live, process_attachment
+    ):
+        with patch.object(main, "MAX_UPLOAD_BYTES", 2):
+            response = self.client.post(
+                "/live/command",
+                data={
+                    "text": "What is on my screen?",
+                    "model": "openai",
+                    "screen": (io.BytesIO(b"123"), "vision-screen.jpg"),
+                },
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 413)
+        process_attachment.assert_not_called()
+        handle_live.assert_not_called()
+
 
     def test_unknown_module_url_is_not_silently_redirected_home(self):
         self.assertEqual(self.client.get("/not-a-module").status_code, 404)
@@ -90,12 +193,17 @@ class ModuleRouteTests(unittest.TestCase):
             memory_store.memory = original_memory
 
     def test_search_api_requires_configuration_and_returns_real_sources(self):
-        with patch.object(main, "TAVILY_KEY", None):
+        with (
+            patch.object(main, "TAVILY_KEY", None),
+            patch.object(main, "OPENAI_KEY", None),
+        ):
             unavailable = self.client.post("/api/search", json={"query": "news"})
         self.assertEqual(unavailable.status_code, 503)
+        self.assertIn("TAVILY_API_KEY or OPENAI_API_KEY", unavailable.json["error"])
 
         with (
-            patch.object(main, "TAVILY_KEY", "configured"),
+            patch.object(main, "TAVILY_KEY", None),
+            patch.object(main, "OPENAI_KEY", "configured"),
             patch.object(
                 main,
                 "search_web",
@@ -116,6 +224,98 @@ class ModuleRouteTests(unittest.TestCase):
             response.json["sources"][0]["content"], "Verified source excerpt"
         )
 
+    def test_web_search_uses_openai_web_search_when_tavily_is_missing(self):
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "Current results mention Vision AI.",
+                                "annotations": [
+                                    {
+                                        "type": "url_citation",
+                                        "url": "https://example.com/current",
+                                        "title": "Current source",
+                                    },
+                                    {
+                                        "type": "url_citation",
+                                        "url": "javascript:alert(1)",
+                                        "title": "Unsafe source",
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(web_search, "TAVILY_KEY", None),
+            patch.object(web_search, "OPENAI_KEY", "configured"),
+            patch.object(web_search.requests, "post", return_value=response) as post,
+        ):
+            context, sources = web_search.search_web("latest Vision AI")
+
+        self.assertIn("Current results mention Vision AI.", context)
+        self.assertEqual(
+            sources,
+            [{
+                "title": "Current source",
+                "url": "https://example.com/current",
+                "content": "",
+            }],
+        )
+        self.assertEqual(post.call_args.args[0], "https://api.openai.com/v1/responses")
+        self.assertEqual(
+            post.call_args.kwargs["json"]["tools"],
+            [{"type": "web_search"}],
+        )
+        self.assertEqual(post.call_args.kwargs["json"]["store"], False)
+
+    def test_web_search_only_returns_http_sources(self):
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "results": [
+                    {
+                        "title": "Safe source",
+                        "url": "https://example.com/article",
+                        "content": "Verified excerpt",
+                    },
+                    {
+                        "title": "Script source",
+                        "url": "javascript:alert(1)",
+                        "content": "Untrusted excerpt",
+                    },
+                    {
+                        "title": "Credentialed source",
+                        "url": "https://user:password@example.com/article",
+                        "content": "Untrusted excerpt",
+                    },
+                    {
+                        "title": "Relative source",
+                        "url": "/article",
+                        "content": "Untrusted excerpt",
+                    },
+                    None,
+                ]
+            },
+        )
+        with (
+            patch.object(web_search, "TAVILY_KEY", "configured"),
+            patch.object(web_search.requests, "post", return_value=response),
+        ):
+            context, sources = web_search.search_web("Vision AI")
+
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0]["url"], "https://example.com/article")
+        self.assertIn("Safe source", context)
+        self.assertNotIn("Untrusted excerpt", context)
+
     def test_document_api_extracts_plain_text_and_rejects_unknown_file_types(self):
         extracted = self.client.post(
             "/api/documents/extract",
@@ -131,6 +331,21 @@ class ModuleRouteTests(unittest.TestCase):
             content_type="multipart/form-data",
         )
         self.assertEqual(rejected.status_code, 422)
+
+    def test_document_question_rejects_unsupported_provider(self):
+        with patch("main.ask_groq") as ask_groq:
+            response = self.client.post(
+                "/api/documents/ask",
+                json={
+                    "document": "Source text",
+                    "question": "What happened?",
+                    "model": ["groq"],
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("provider", response.json["error"].lower())
+        ask_groq.assert_not_called()
 
     def test_document_question_does_not_require_tavily_for_text_saying_today(self):
         messages = [{"role": "user", "content": "Document-based answer"}]
@@ -157,6 +372,48 @@ class ModuleRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["reply"], "Meeting was today.")
         search_web.assert_not_called()
+
+    def test_document_question_does_not_read_or_store_chat_history(self):
+        previous_document = "confidential content from a different document"
+        with (
+            patch.object(llm_service, "client", object()),
+            patch.object(llm_service, "requires_live_search", return_value=False),
+            patch.object(llm_service, "should_search_web", return_value=False),
+            patch.object(
+                llm_service,
+                "get_history",
+                return_value=[{"role": "user", "content": previous_document}],
+            ) as get_history,
+            patch.object(llm_service, "profile_prompt") as profile_prompt,
+            patch.object(llm_service, "learned_prompt") as learned_prompt,
+            patch.object(llm_service, "search_web") as search_web,
+            patch.object(
+                llm_service, "ask_groq_model", return_value="Document answer."
+            ) as ask_model,
+            patch.object(llm_service, "auto_learn_exchange") as auto_learn,
+            patch.object(llm_service, "add_exchange") as add_exchange,
+        ):
+            response = self.client.post(
+                "/api/documents/ask",
+                json={
+                    "document": "Private document text.",
+                    "question": "What does this document say?",
+                    "session_id": "document-isolation-test",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["reply"], "Document answer.")
+        get_history.assert_not_called()
+        profile_prompt.assert_not_called()
+        learned_prompt.assert_not_called()
+        search_web.assert_not_called()
+        auto_learn.assert_not_called()
+        add_exchange.assert_not_called()
+        self.assertNotIn(
+            previous_document,
+            str(ask_model.call_args.args[0]),
+        )
 
     def test_scanned_pdf_is_reported_as_unreadable_without_claiming_ocr(self):
         source = io.BytesIO()
@@ -312,12 +569,20 @@ class ModuleRouteTests(unittest.TestCase):
     def test_voice_speak_applies_valid_voice_and_rate_preferences(self, synthesize):
         response = self.client.post(
             "/voice/speak",
-            json={"text": "Hello", "voice_id": "voice-1", "speaking_rate": 5},
+            json={
+                "text": "Hello",
+                "voice_id": "voice-1",
+                "speaking_rate": 5,
+                "language": "hi-IN",
+            },
         )
 
         self.assertEqual(response.status_code, 200)
         synthesize.assert_called_once_with(
-            "Hello", voice_id="voice-1", speaking_rate=5
+            "Hello",
+            voice_id="voice-1",
+            speaking_rate=5,
+            language="hi-IN",
         )
 
     @patch("main.synthesize_speech")
@@ -327,6 +592,17 @@ class ModuleRouteTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        synthesize.assert_not_called()
+
+    @patch("main.synthesize_speech")
+    def test_voice_speak_rejects_unsupported_language(self, synthesize):
+        for language in ("fr-FR", ["hi-IN"]):
+            with self.subTest(language=language):
+                response = self.client.post(
+                    "/voice/speak",
+                    json={"text": "Hello", "language": language},
+                )
+                self.assertEqual(response.status_code, 400)
         synthesize.assert_not_called()
 
 

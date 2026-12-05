@@ -1,7 +1,9 @@
 import base64
+import io
 import os
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from main import app
 
@@ -52,7 +54,11 @@ class HostedWebTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Vision", response.get_data(as_text=True))
 
-    def test_hosted_live_controls_are_disabled_even_after_login(self):
+    @patch("main.handle_live_command")
+    @patch("main.process_chat_message", return_value={"reply": "Hosted answer"})
+    def test_hosted_live_voice_uses_chat_without_running_desktop_controls(
+        self, process_chat, handle_live
+    ):
         with patch.dict(os.environ, self.hosted_environment, clear=False):
             response = self.client.post(
                 "/live/command",
@@ -63,13 +69,101 @@ class HostedWebTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("Windows desktop app", response.json["error"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"reply": "Hosted answer"})
+        handle_live.assert_not_called()
+        process_chat.assert_called_once()
 
-    def test_hosted_local_voice_transcription_is_disabled(self):
-        with patch.dict(os.environ, self.hosted_environment, clear=False):
+    @patch("main.ask_groq", return_value="The screen shows a spreadsheet.")
+    @patch("main.process_attachment")
+    @patch("main.handle_live_command")
+    def test_hosted_live_voice_can_analyze_a_user_shared_screen(
+        self, handle_live, process_attachment, ask_groq
+    ):
+        process_attachment.return_value = SimpleNamespace(
+            kind="image",
+            image_data_url="data:image/jpeg;base64,c2NyZWVu",
+        )
+        with (
+            patch.dict(os.environ, self.hosted_environment, clear=False),
+            patch("main.OPENAI_KEY", "configured"),
+        ):
+            response = self.client.post(
+                "/live/command",
+                data={
+                    "text": "What is on my screen?",
+                    "session_id": "live-session",
+                    "model": "openai",
+                    "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
+                },
+                content_type="multipart/form-data",
+                headers={
+                    "Authorization": self.auth_header,
+                    "Origin": "http://localhost",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json,
+            {"reply": "The screen shows a spreadsheet."},
+        )
+        handle_live.assert_not_called()
+        ask_groq.assert_called_once_with(
+            "What is on my screen?",
+            "live-session",
+            voice_mode=True,
+            auto_search=False,
+            memory_enabled=False,
+            model_provider="openai",
+            image_attachments=["data:image/jpeg;base64,c2NyZWVu"],
+            include_history=False,
+        )
+
+
+    def test_hosted_voice_transcription_uses_groq(self):
+        create = Mock(return_value=SimpleNamespace(text="नमस्ते Vision"))
+        groq_client = SimpleNamespace(
+            audio=SimpleNamespace(
+                transcriptions=SimpleNamespace(create=create)
+            )
+        )
+        with (
+            patch.dict(os.environ, self.hosted_environment, clear=False),
+            patch("main.groq_client", groq_client),
+        ):
             response = self.client.post(
                 "/voice/transcribe",
+                data={
+                    "audio": (io.BytesIO(b"browser audio"), "recording.webm"),
+                    "language": "hi",
+                },
+                content_type="multipart/form-data",
+                headers={
+                    "Authorization": self.auth_header,
+                    "Origin": "http://localhost",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json,
+            {"text": "नमस्ते Vision", "offline": False},
+        )
+        create.assert_called_once_with(
+            model="whisper-large-v3-turbo",
+            file=("vision-recording.webm", b"browser audio"),
+            language="hi",
+        )
+
+    def test_hosted_voice_speech_uses_browser_fallback(self):
+        with (
+            patch.dict(os.environ, self.hosted_environment, clear=False),
+            patch("main.synthesize_speech") as synthesize,
+        ):
+            response = self.client.post(
+                "/voice/speak",
+                json={"text": "नमस्ते"},
                 headers={
                     "Authorization": self.auth_header,
                     "Origin": "http://localhost",
@@ -77,7 +171,50 @@ class HostedWebTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 503)
-        self.assertIn("desktop app only", response.json["error"])
+        self.assertIn("browser speech", response.json["error"].lower())
+        synthesize.assert_not_called()
+
+    def test_hosted_voice_transcription_reports_missing_groq_key(self):
+        with (
+            patch.dict(os.environ, self.hosted_environment, clear=False),
+            patch("main.groq_client", None),
+        ):
+            response = self.client.post(
+                "/voice/transcribe",
+                data={
+                    "audio": (io.BytesIO(b"browser audio"), "recording.webm"),
+                    "language": "en",
+                },
+                content_type="multipart/form-data",
+                headers={
+                    "Authorization": self.auth_header,
+                    "Origin": "http://localhost",
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("GROQ_API_KEY", response.json["error"])
+
+    def test_hosted_voice_transcription_rejects_unsupported_audio_format(self):
+        with (
+            patch.dict(os.environ, self.hosted_environment, clear=False),
+            patch("main.groq_client") as groq_client,
+        ):
+            response = self.client.post(
+                "/voice/transcribe",
+                data={
+                    "audio": (io.BytesIO(b"not audio"), "recording.exe"),
+                    "language": "en",
+                },
+                content_type="multipart/form-data",
+                headers={
+                    "Authorization": self.auth_header,
+                    "Origin": "http://localhost",
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        groq_client.audio.transcriptions.create.assert_not_called()
 
     def test_hosted_mutations_reject_cross_origin_requests(self):
         with patch.dict(os.environ, self.hosted_environment, clear=False):

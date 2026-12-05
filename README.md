@@ -11,15 +11,19 @@ presented as production-ready.
 ### Windows desktop app
 
 - Flask-served dashboard inside a native PyWebView window.
-- AI chat through Groq, with optional OpenAI provider support.
-- Optional Tavily web search for explicit and current-information queries.
+- AI chat through Groq or OpenAI; OpenAI is selected by default when configured.
+- Tavily web search for explicit and current-information queries, with OpenAI
+  web search as a fallback when a Tavily key is not configured. OpenAI usage,
+  including search-tool calls, may incur account charges.
 - Microphone transcription through local Whisper (requires downloading its
   model); Windows Runtime voices for speech playback.
 - PDF, DOCX, TXT, Markdown and supported image attachments.
 - Local document text extraction and PDF summary generation. Scanned PDFs do
   not have OCR support. If AI summary providers are unavailable, the summary
   code can use a local extractive fallback.
-- Session-scoped chat and memory stored locally.
+- Chat history is session-scoped. Explicitly saved learned notes and profile
+  preferences persist in local JSON storage and may be shared across chat
+  sessions for this installation.
 - Existing local utilities, media-generation integrations, and a house-price
   feature that needs its data/model files supplied separately.
 - Holographic Earth dashboard and animated startup intro.
@@ -96,9 +100,10 @@ Copy-Item .env.example Vision\.env.local
 notepad Vision\.env.local
 ```
 
-Set at least `GROQ_API_KEY` for desktop AI chat. Add only the optional
-credentials for services you plan to use. Restart the application after
-changing environment variables.
+Set `GROQ_API_KEY` or `OPENAI_API_KEY` for desktop AI chat. If both are
+configured, OpenAI is the default provider; you can change the provider in
+Settings. Add only the optional credentials for services you plan to use.
+Restart the application after changing environment variables.
 
 ### Optional offline speech recognition
 
@@ -128,25 +133,30 @@ closes.
 ## Deploy the browser version on Render
 
 The Render setup runs the existing Flask dashboard as a protected web app.
-Chat, search (when Tavily is configured), document extraction, and PDF
-summaries are hosted features. Windows app control, local workspace access,
-offline Whisper transcription, and Windows Runtime speech are disabled or
-unavailable in the cloud. The app cannot control your personal PC through a
-website.
+Chat, web search, document extraction, and PDF summaries are hosted features.
+Hosted microphone transcription uses Groq when `GROQ_API_KEY` is configured;
+speech playback falls back to the browser's native speech synthesis because
+Windows Runtime voices are unavailable in the cloud. Live requests microphone
+and screen permission when you start it. A single screen frame is sent to
+OpenAI only when you ask a screen-related question and `OPENAI_API_KEY` is
+configured. Windows app control, the desktop's native screen capture, local
+workspace access, and offline Whisper transcription remain desktop-only. The
+app cannot control your personal PC through a website.
 
 1. Push the deployment files to the GitHub `main` branch.
 2. In Render, choose **New → Blueprint**, connect `devgond2012-glitch/Ai-Vision`,
    select `main`, and apply the `render.yaml` blueprint.
 3. When prompted, set `VISION_WEB_USERNAME`, a unique
-   password-manager-generated `VISION_WEB_PASSWORD`, and `GROQ_API_KEY` from
-   your Groq account. Never add keys to repository files.
+   password-manager-generated `VISION_WEB_PASSWORD`, and the provider keys
+   required by the features you use (`GROQ_API_KEY`, `OPENAI_API_KEY`, and
+   optionally `TAVILY_API_KEY`). Never add keys to repository files.
 4. Wait for the Docker build and deploy to finish. Render shows the generated
    `onrender.com` URL on the service page; open it and use the browser's
    username/password prompt.
 
-Add `TAVILY_API_KEY`, `OPENAI_API_KEY`, or `HF_TOKEN` in Render's environment
-settings only if you want those optional integrations. Keep all provider keys
-and the web password there; never put them in Git. The included free-plan
+Add provider keys in Render's environment settings only if you want those
+integrations. Keep all provider keys and the web password there; never put
+them in Git. The included free-plan
 setup uses temporary storage: chat history, memory, and generated PDFs can be
 lost when the service restarts or is redeployed, and the service may sleep
 when idle. Persistent data requires a paid persistent disk and a corresponding
@@ -168,8 +178,8 @@ Pop-Location
 | Variable | Used by | Required |
 | --- | --- | --- |
 | `GROQ_API_KEY` | Desktop chat and FastAPI chat backend | Yes for Groq AI replies |
-| `OPENAI_API_KEY` | Optional OpenAI chat and image understanding | Only for OpenAI features |
-| `TAVILY_API_KEY` | Current-information/web search | Optional |
+| `OPENAI_API_KEY` | OpenAI chat, image understanding, and fallback web search | Only for OpenAI features |
+| `TAVILY_API_KEY` | Preferred current-information/web search provider | Required if OpenAI is not configured |
 | `HF_TOKEN` | Hugging Face image generation | Optional |
 | `HF_IMAGE_MODEL` | Hugging Face image model override | Optional |
 
@@ -201,11 +211,17 @@ the FastAPI service on that port without changing one service's port.
 
 ## Voice, Live and privacy
 
-- The desktop Voice page uses local microphone recording and Whisper
-  transcription; microphone permission is requested only after an explicit
-  start action. Replies use installed Windows Runtime speech voices.
-- The desktop Live page supports the existing voice-command flow and local
-  utilities. It does **not** capture or understand the screen.
+- Microphone permission is requested only after an explicit start action.
+  Hosted recordings are sent to Groq for transcription; desktop transcription
+  uses local Whisper. Hosted speech playback uses browser speech synthesis;
+  desktop playback prefers installed Windows Runtime voices.
+- Starting Live requests microphone access and screen permission. The browser
+  Live view needs display-capture support; the desktop PyWebView app uses its
+  consent-gated native still capture. Each screen-related question sends one
+  frame to OpenAI; continuous video is not transmitted. Screenshot upload is
+  available when browser display capture is unsupported.
+- Enter `/vision/struc` in chat to show a bounded, sanitized project tree.
+  Private/generated paths are omitted; source-file contents are never returned.
 - The separate `Vision/Jarvis/` prototype has Gemini Live and screenshot-based
   screen tools. Invoking screen analysis transmits a screenshot to Google.
   That cloud data flow is not part of the desktop Live page.
@@ -242,7 +258,8 @@ through the desktop native Save As dialog.
 ## Troubleshooting
 
 - **Missing Groq key:** set `GROQ_API_KEY` in `Vision/.env.local` and restart.
-- **Search setup message:** add `TAVILY_API_KEY`; web search is optional.
+- **Search setup message:** configure `TAVILY_API_KEY` or `OPENAI_API_KEY`;
+  web search requires at least one of them.
 - **Image generation unavailable:** configure a Hugging Face token with
   Inference Providers access.
 - **Whisper model missing:** run the one-time model download command above.

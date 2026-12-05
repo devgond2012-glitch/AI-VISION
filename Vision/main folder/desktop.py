@@ -1,3 +1,5 @@
+import base64
+from io import BytesIO
 import logging
 import os
 import shutil
@@ -27,9 +29,48 @@ class DesktopFileApi:
         self._webview_api = webview_api
         self._output_dir = Path(output_dir).resolve()
         self._window = None
+        self._screen_capture_enabled = False
 
     def set_window(self, window):
         self._window = window
+
+    def set_screen_capture_enabled(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("Screen capture consent must be a boolean.")
+        self._screen_capture_enabled = enabled
+        return {"enabled": enabled}
+
+    def capture_screen(self):
+        if not self._screen_capture_enabled:
+            raise PermissionError(
+                "Start Live Activity before requesting a desktop screen frame."
+            )
+
+        try:
+            from PIL import ImageGrab
+
+            image = ImageGrab.grab(all_screens=True)
+            image.thumbnail((1280, 1280))
+            if image.mode != "RGB":
+                image = image.convert("RGB")
+            output = BytesIO()
+            image.save(output, format="JPEG", quality=78, optimize=True)
+            if output.tell() > 10 * 1024 * 1024:
+                image.thumbnail((960, 960))
+                output = BytesIO()
+                image.save(output, format="JPEG", quality=65, optimize=True)
+            if output.tell() > 10 * 1024 * 1024:
+                raise RuntimeError("The captured screen image exceeds the upload limit.")
+        except RuntimeError:
+            raise
+        except Exception as error:
+            raise RuntimeError(
+                "The desktop screen could not be captured. Check the display and try again."
+            ) from error
+
+        return "data:image/jpeg;base64," + base64.b64encode(
+            output.getvalue()
+        ).decode("ascii")
 
     def save_generated_pdf(self, filename):
         if (

@@ -17,6 +17,10 @@
   let activeSession = "";
   let provider = "groq";
   let searchEnabled = true;
+  let moduleRenderId = 0;
+  let liveScreenStream = null;
+  let desktopScreenCaptureEnabled = false;
+  let liveScreenCleanup = null;
   const moduleContent = () => document.getElementById("module-content");
 
   function escapeHtml(value) {
@@ -363,14 +367,19 @@
         select.appendChild(option);
       });
       if (!data.voices.length) throw new Error("No Windows speech voices are installed.");
+      select.insertBefore(new Option("Auto (match conversation language)", ""), select.firstChild);
       const savedVoice = localStorage.getItem("vision_voice_id");
-      select.value = data.voices.some(voice => voice.id === savedVoice)
+      const manualVoice = localStorage.getItem("vision_voice_manual") === "true";
+      select.value = manualVoice && data.voices.some(voice => voice.id === savedVoice)
         ? savedVoice
-        : data.selected_voice_id;
-      localStorage.setItem("vision_voice_id", select.value);
+        : "";
     } catch (error) {
       select.disabled = true;
-      setStatus(error.message, "error");
+      select.replaceChildren(new Option("Windows voices are desktop-only", ""));
+      setStatus(
+        `${error.message} Browser speech will be used when available.`,
+        "error"
+      );
     }
   }
 
@@ -488,7 +497,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: "Show my VS Code project folder structure and all source code",
+          message: "/vision/struc",
           session_id: activeSession
         })
       });
@@ -503,6 +512,254 @@
       setStatus(data.reply, "success");
     } catch (error) {
       setStatus(error.message, "error");
+    }
+  }
+
+  function stopScreenSharing(announce) {
+    if (liveScreenStream) {
+      liveScreenStream.getTracks().forEach(track => track.stop());
+      liveScreenStream = null;
+    }
+    if (desktopScreenCaptureEnabled) {
+      desktopScreenCaptureEnabled = false;
+      window.pywebview?.api?.set_screen_capture_enabled(false).catch(error => {
+        console.error("Could not disable desktop screen capture:", error);
+      });
+    }
+    const preview = moduleContent()?.querySelector("[data-live-preview]");
+    if (preview) {
+      preview.pause();
+      preview.srcObject = null;
+      preview.hidden = true;
+    }
+    const shareButton = moduleContent()?.querySelector("[data-live-share]");
+    const stopButton = moduleContent()?.querySelector("[data-live-stop]");
+    const analyzeButton = moduleContent()?.querySelector("[data-live-analyze]");
+    if (shareButton) shareButton.disabled = false;
+    if (stopButton) stopButton.disabled = true;
+    if (analyzeButton) analyzeButton.disabled = true;
+    if (announce) setStatus("Screen sharing stopped.");
+  }
+
+  async function enableDesktopScreenCapture(enabled) {
+    const api = window.pywebview?.api;
+    if (typeof api?.set_screen_capture_enabled !== "function") return false;
+    await api.set_screen_capture_enabled(enabled);
+    desktopScreenCaptureEnabled = enabled;
+    return true;
+  }
+
+  async function captureLiveScreenFrame() {
+    if (liveScreenStream?.active) {
+      const preview = moduleContent()?.querySelector("[data-live-preview]");
+      if (!preview?.videoWidth || !preview.videoHeight) {
+        throw new Error("Wait for the shared screen preview before asking about it.");
+      }
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 1280 / preview.videoWidth);
+      canvas.width = Math.max(1, Math.round(preview.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(preview.videoHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not prepare a screen image.");
+      context.drawImage(preview, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
+      if (!blob) throw new Error("This browser could not capture a screen image.");
+      return blob;
+    }
+
+    const api = window.pywebview?.api;
+    if (desktopScreenCaptureEnabled && typeof api?.capture_screen === "function") {
+      const dataUrl = await api.capture_screen();
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/jpeg;base64,")) {
+        throw new Error("The desktop app returned an invalid screen image.");
+      }
+      const response = await fetch(dataUrl);
+      if (!response.ok) throw new Error("The desktop screen image could not be prepared.");
+      return response.blob();
+    }
+    return null;
+  }
+
+  async function sendScreenImage(blob, renderId, filename) {
+    if (blob.size > 10 * 1024 * 1024) {
+      throw new Error("Screen images must be 10 MB or smaller.");
+    }
+    const body = new FormData();
+    body.append("message", "Analyze this screen image. Describe visible text, interface elements, and errors; do not infer hidden information.");
+    body.append("session_id", activeSession);
+    body.append("model", "openai");
+    body.append("auto_search", "false");
+    body.append("memory_enabled", "false");
+    body.append("files", blob, filename || "vision-screen.jpg");
+    setStatus("Sending this single image to OpenAI for analysis…");
+    const response = await fetch("/chat", { method: "POST", body });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || `Screen analysis failed (${response.status}).`);
+    }
+    if (!data.reply) throw new Error("Vision returned no screen analysis.");
+    if (renderId !== moduleRenderId) return;
+    const result = moduleContent().querySelector(".live-screen-result");
+    result.textContent = data.reply;
+    setStatus("Screen analysis complete.", "success");
+  }
+
+  async function analyzeCurrentScreen() {
+    const renderId = moduleRenderId;
+    try {
+      const blob = await captureLiveScreenFrame();
+      if (!blob) {
+        setStatus("Start Live screen sharing before analyzing.", "error");
+        return;
+      }
+      await sendScreenImage(blob, renderId);
+    } catch (error) {
+      if (renderId === moduleRenderId) setStatus(error.message, "error");
+    }
+  }
+
+  async function startScreenSharing() {
+    const renderId = moduleRenderId;
+    if (liveScreenStream?.active || desktopScreenCaptureEnabled) return true;
+    if (!window.isSecureContext) {
+      setStatus("Screen sharing requires HTTPS or a trusted localhost connection.", "error");
+      return false;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      try {
+        if (await enableDesktopScreenCapture(true)) {
+          const stopButton = moduleContent().querySelector("[data-live-stop]");
+          const analyzeButton = moduleContent().querySelector("[data-live-analyze]");
+          stopButton.disabled = false;
+          analyzeButton.disabled = false;
+          setStatus(
+            "Desktop screen access is active. Still frames are captured only when you ask about the screen.",
+            "success"
+          );
+          return true;
+        }
+      } catch (error) {
+        setStatus(error.message || "Desktop screen capture could not start.", "error");
+        return false;
+      }
+      setStatus("This browser cannot share its screen. Upload a screenshot instead.", "error");
+      return false;
+    }
+
+    const shareButton = moduleContent().querySelector("[data-live-share]");
+    const preview = moduleContent().querySelector("[data-live-preview]");
+    shareButton.disabled = true;
+    setStatus("Choose a screen or window in the browser permission dialog…");
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false
+      });
+      if (renderId !== moduleRenderId) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
+      liveScreenStream = stream;
+      preview.srcObject = stream;
+      preview.hidden = false;
+      await preview.play();
+      if (renderId !== moduleRenderId) {
+        stopScreenSharing(false);
+        return false;
+      }
+      const stopButton = moduleContent().querySelector("[data-live-stop]");
+      const analyzeButton = moduleContent().querySelector("[data-live-analyze]");
+      stopButton.disabled = false;
+      analyzeButton.disabled = false;
+      stream.getVideoTracks()[0]?.addEventListener(
+        "ended",
+        () => stopScreenSharing(true),
+        { once: true }
+      );
+      setStatus("Sharing is active. Vision captures one frame only when you ask about the screen.", "success");
+      return true;
+    } catch (error) {
+      if (renderId !== moduleRenderId) return false;
+      stopScreenSharing(false);
+      setStatus(
+        error.name === "NotAllowedError"
+          ? "Screen sharing was canceled or permission was not granted."
+          : error.message || "Could not start screen sharing.",
+        "error"
+      );
+      return false;
+    } finally {
+      if (renderId === moduleRenderId && !liveScreenStream) {
+        shareButton.disabled = false;
+      }
+    }
+  }
+
+  async function startLiveActivitySession() {
+    const renderId = moduleRenderId;
+    const startButton = moduleContent()?.querySelector("[data-live-start]");
+    if (startButton) startButton.disabled = true;
+
+    const screenTask = startScreenSharing();
+    const voiceTask = window.VisionVoice?.startLive
+      ? window.VisionVoice.startLive()
+      : Promise.reject(new Error("The Live microphone is not available."));
+    const [screenResult, voiceResult] = await Promise.allSettled([
+      screenTask,
+      voiceTask
+    ]);
+
+    if (renderId !== moduleRenderId) return false;
+    if (startButton) startButton.disabled = false;
+    if (voiceResult.status === "rejected" || voiceResult.value === false) {
+      setStatus(
+        voiceResult.status === "rejected"
+          ? voiceResult.reason?.message || "The microphone could not start."
+          : "The microphone could not start.",
+        "error"
+      );
+      return false;
+    }
+
+    if (screenResult.status === "fulfilled" && screenResult.value) {
+      setStatus(
+        "Live is on. Ask about the screen or speak normally; one still frame is sent only for screen questions.",
+        "success"
+      );
+    } else {
+      setStatus(
+        "Microphone is on. Screen sharing was not started; use Start screen sharing or upload a screenshot for visual questions.",
+        "error"
+      );
+    }
+    return true;
+  }
+
+  function stopLiveActivitySession() {
+    window.VisionVoice?.stopLive?.();
+    stopScreenSharing(false);
+    setStatus("Live microphone and screen sharing stopped.");
+  }
+
+  async function analyzeUploadedScreenshot(form) {
+    const renderId = moduleRenderId;
+    const file = form.elements.screenshot.files[0];
+    if (!file) {
+      setStatus("Choose a screenshot first.", "error");
+      return;
+    }
+    loadingButton(form, true);
+    try {
+      const extension = file.type === "image/png"
+        ? "png"
+        : file.type === "image/webp"
+          ? "webp"
+          : "jpg";
+      await sendScreenImage(file, renderId, `vision-screen.${extension}`);
+    } catch (error) {
+      if (renderId === moduleRenderId) setStatus(error.message, "error");
+    } finally {
+      loadingButton(form, false);
     }
   }
 
@@ -597,6 +854,11 @@
   }
 
   function render(route, target, settingsPanel, bridge) {
+    if (liveScreenCleanup) {
+      liveScreenCleanup();
+      liveScreenCleanup = null;
+    }
+    moduleRenderId += 1;
     earthCleanup.forEach(cleanup => cleanup());
     earthCleanup = [];
     editingMemoryId = "";
@@ -629,19 +891,41 @@
         <section class="module-card"><form class="module-form" data-document-form><label>Choose document<input type="file" name="file" accept=".pdf,.docx,.txt,.md,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label><div class="module-row"><button type="button" data-document-extract>Extract and preview</button><button type="button" data-document-summarize>Create summary PDF</button></div></form><p class="module-status" role="status"></p><strong class="document-name"></strong><pre class="document-preview"></pre><a class="document-download module-button" hidden>Download summary PDF</a><button type="button" class="module-button secondary" data-save-pdf hidden>Save PDF as…</button></section>
         <section class="module-card" style="margin-top:14px"><h2>Ask this document</h2><form class="module-form" data-document-ask><label>Question<textarea name="question" maxlength="2000" required placeholder="Ask a question based only on the extracted document"></textarea></label><button type="submit">Ask Vision</button></form><div class="document-answer" style="margin-top:12px;color:#c5d9ee;white-space:pre-wrap"></div></section>`;
     } else if (route === "voice") {
-      target.innerHTML = `${heading("Voice", "Vision records locally, transcribes with the installed offline Whisper model, and speaks replies through Windows voices with adjustable pacing. Expressive emotion styles are not available through this engine.", "VOICE INTERFACE")}
+      target.innerHTML = `${heading("Voice", "Use your browser microphone for voice input. Hosted recordings are sent to Groq for transcription; the Windows desktop app uses local Whisper. Browser speech is the hosted playback fallback.", "VOICE INTERFACE")}
         <section class="module-card" style="text-align:center"><div class="earth-interaction holographic-earth" data-listen-toggle="true">
           <canvas class="earth-canvas" aria-label="Click the holographic Earth to start or stop microphone input"></canvas>
           <img class="earth-fallback" src="/static/holographic-core.png" alt="Holographic Earth" hidden><div class="earth-platform"></div><span class="earth-state-label">Ready when you are</span></div>
-          <div class="module-form" style="max-width:520px;margin:18px auto;text-align:left"><label>Windows voice<select data-voice-select aria-label="Windows speech voice"><option>Loading installed voices…</option></select></label><label>Speaking pace <span style="float:right"><output data-voice-rate-output>0%</output></span><input type="range" min="-15" max="15" step="1" value="0" data-voice-rate aria-label="Speaking pace"></label><p>Voice choice and pace use the installed Windows speech engine; no unsupported emotional styles are simulated.</p></div>
+          <div class="module-form" style="max-width:520px;margin:18px auto;text-align:left"><label>Desktop Windows voice<select data-voice-select aria-label="Windows speech voice"><option>Loading installed voices…</option></select></label><label>Speaking pace <span style="float:right"><output data-voice-rate-output>0%</output></span><input type="range" min="-15" max="15" step="1" value="0" data-voice-rate aria-label="Speaking pace"></label><p>Windows voice selection is desktop-only. This browser uses native speech synthesis when the server's Windows voice service is unavailable.</p></div>
           <div class="voice-controls"><button class="module-button" type="button" data-voice-listen>Start microphone</button><button class="module-button secondary" type="button" data-voice-mute aria-pressed="${bridge.voiceEnabled}">${bridge.voiceEnabled ? "Mute replies" : "Unmute replies"}</button><button class="module-button secondary" type="button" data-voice-stop>Stop audio</button></div>
           <p class="module-status" role="status">Microphone is off. Choose Start microphone or click the Earth to grant permission and begin.</p><div class="voice-transcript" role="log" aria-live="polite"></div></section>`;
       const earth = target.querySelector(".earth-interaction");
       if (window.HolographicEarth) earthCleanup.push(window.HolographicEarth.mount(earth));
       loadVoiceSettings();
     } else if (route === "live") {
-      target.innerHTML = `${heading("Live Activity", "Live voice commands and local device utilities are available. Screen understanding is unavailable because no local vision model is configured.", "LOCAL-ONLY")}
-        <section class="module-card"><span class="live-demo-badge">SCREEN ANALYSIS UNAVAILABLE · NO CAPTURE</span><h2 style="margin-top:14px">Privacy-first live controls</h2><p>Vision does not capture or transmit screen images. This installation cannot identify visible applications, code, or errors without a local vision model. Use the existing Live voice control in Chat for supported commands and general questions.</p><button class="module-button" type="button" data-live-project>Show my project structure</button><p class="module-status" role="status"></p><div class="live-project-result"></div></section>`;
+      target.innerHTML = `${heading("Live Activity", "Start Live to speak continuously. Approve microphone access and choose a screen when your browser asks; one still frame is sent only when you ask a screen-related question.", "SCREEN-AWARE LIVE")}
+        <section class="module-card"><span class="live-demo-badge">MIC + SCREEN · USER-CONTROLLED</span><h2 style="margin-top:14px">Talk to Vision about your screen</h2><p>On desktop, opening Live from the navigation requests microphone and screen permission. On supported browsers, choose the screen or window in the browser dialog. The Windows desktop app captures a still image only for a screen-related question; it never streams video in the background. Screen understanding uses your server's OpenAI key.</p>
+        <div class="module-row"><button class="module-button" type="button" data-live-start>Start Live (mic + screen)</button><button class="module-button secondary" type="button" data-live-stop-session>Stop Live</button><button class="module-button secondary" type="button" data-live-share>Start screen sharing</button><button class="module-button secondary" type="button" data-live-stop disabled>Stop screen</button><button class="module-button secondary" type="button" data-live-analyze disabled>Analyze current screen</button></div>
+        <video class="live-screen-preview" data-live-preview autoplay muted playsinline hidden aria-label="Screen sharing preview"></video>
+        <form class="module-form live-screenshot-form" data-live-screenshot-form><label>Or upload a screenshot for analysis<input type="file" name="screenshot" accept="image/png,image/jpeg,image/webp" required></label><button type="submit">Analyze screenshot</button></form>
+        <p class="module-status" role="status">Live is off. Choose Start Live or open Live from the navigation to request microphone and screen permission.</p><div class="live-screen-result" role="status"></div><div class="live-voice-transcript" role="log" aria-live="polite"></div>
+        <div class="module-row" style="margin-top:18px"><button class="module-button secondary" type="button" data-live-project>Show my project structure</button></div><div class="live-project-result"></div></section>`;
+      liveScreenCleanup = () => {
+        window.VisionVoice?.stopLive?.();
+        stopScreenSharing(false);
+      };
+      if (
+        !navigator.mediaDevices?.getDisplayMedia
+        && (
+          typeof window.pywebview?.api?.capture_screen !== "function"
+          || typeof window.pywebview?.api?.set_screen_capture_enabled !== "function"
+        )
+      ) {
+        target.querySelector("[data-live-share]").disabled = true;
+        setStatus("This browser does not support screen capture. Voice still works; upload a screenshot for visual questions.", "error");
+      }
+      if (navigator.userActivation?.isActive) {
+        startLiveActivitySession();
+      }
     } else if (route === "settings") {
       target.innerHTML = `${heading("Settings", "Manage the current voice, search, memory, and AI provider preferences. Secret API keys remain on the server and are not displayed here.", "PREFERENCES")}
         <section class="module-card settings-module"><div class="settings-placeholder"></div></section>`;
@@ -677,6 +961,9 @@
       } else if (form.matches("[data-document-ask]")) {
         event.preventDefault();
         askDocument(form);
+      } else if (form.matches("[data-live-screenshot-form]")) {
+        event.preventDefault();
+        analyzeUploadedScreenshot(form);
       } else if (form.matches("[data-house-form]")) {
         event.preventDefault();
         submitHousePrice(form);
@@ -686,6 +973,8 @@
       const button = event.target.closest("button");
       if (!button) return;
       if (button.hasAttribute("data-memory-export")) exportMemory();
+      if (button.hasAttribute("data-live-start")) startLiveActivitySession();
+      if (button.hasAttribute("data-live-stop-session")) stopLiveActivitySession();
       if (button.dataset.memoryEdit) {
         const data = root._visionMemory || {};
         const entry = (data.memories || []).find(item => item.id === button.dataset.memoryEdit);
@@ -707,6 +996,9 @@
           .catch(error => setStatus(error.message, "error"));
       }
       if (button.hasAttribute("data-live-project")) renderWorkspace();
+      if (button.hasAttribute("data-live-share")) startScreenSharing();
+      if (button.hasAttribute("data-live-stop")) stopScreenSharing(true);
+      if (button.hasAttribute("data-live-analyze")) analyzeCurrentScreen();
       if (button.hasAttribute("data-voice-listen")) window.VisionVoice?.listen();
       if (button.hasAttribute("data-voice-stop")) window.VisionVoice?.stopAudio();
       if (button.hasAttribute("data-voice-mute")) {
@@ -740,7 +1032,13 @@
     });
     root.addEventListener("change", event => {
       if (event.target.matches("[data-voice-select]")) {
-        localStorage.setItem("vision_voice_id", event.target.value);
+        if (event.target.value) {
+          localStorage.setItem("vision_voice_id", event.target.value);
+          localStorage.setItem("vision_voice_manual", "true");
+        } else {
+          localStorage.removeItem("vision_voice_id");
+          localStorage.setItem("vision_voice_manual", "false");
+        }
       }
     });
   }
@@ -749,6 +1047,16 @@
     render,
     setStatus,
     getActiveSession: () => activeSession,
+    captureLiveScreenFrame,
+    showLiveMessage(role, text) {
+      const log = moduleContent()?.querySelector(".live-voice-transcript");
+      if (!log) return;
+      const message = document.createElement("p");
+      message.className = `voice-transcript-message ${role}`;
+      message.textContent = text;
+      log.appendChild(message);
+      log.scrollTop = log.scrollHeight;
+    },
     showVoiceMessage(role, text) {
       const log = moduleContent()?.querySelector(".voice-transcript");
       if (!log) return;

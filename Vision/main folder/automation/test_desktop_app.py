@@ -3,9 +3,10 @@ import urllib.request
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from flask import Flask
+from PIL import Image
 
 from desktop import DesktopFileApi, run_desktop
 
@@ -104,6 +105,23 @@ class DesktopAppTests(unittest.TestCase):
                 api.save_generated_pdf("vision_summary_012345abcdef.pdf"),
                 {"saved": False, "cancelled": True},
             )
+
+    def test_desktop_screen_capture_requires_explicit_live_consent(self):
+        api = DesktopFileApi(Mock())
+        with patch("PIL.ImageGrab.grab") as image_grab:
+            with self.assertRaisesRegex(PermissionError, "Start Live"):
+                api.capture_screen()
+            image_grab.assert_not_called()
+
+    def test_desktop_screen_capture_returns_a_bounded_jpeg_data_url(self):
+        api = DesktopFileApi(Mock())
+        api.set_screen_capture_enabled(True)
+        with patch("PIL.ImageGrab.grab", return_value=Image.new("RGB", (4, 3))) as grab:
+            result = api.capture_screen()
+
+        self.assertTrue(result.startswith("data:image/jpeg;base64,"))
+        self.assertLess(len(result), 100_000)
+        grab.assert_called_once_with(all_screens=True)
 
 
 if __name__ == "__main__":

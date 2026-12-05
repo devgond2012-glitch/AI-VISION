@@ -192,7 +192,11 @@ def handle_utility_command(text):
         return {"reply": f"Battery {battery.percent:.0f}% hai, {charging}."}
 
     calculate_match = re.fullmatch(r"(?:calculate|compute|solve)\s+(.+)", normalized)
-    if calculate_match is None:
+    has_url = re.search(
+        r"(?:https?://|www\.)|(?:\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/:?#]|$))",
+        normalized,
+    )
+    if calculate_match is None and not has_url:
         spoken_math = re.fullmatch(r"(?:what is\s+)?(.+)", normalized)
         if spoken_math and re.search(r"\d", spoken_math.group(1)) and re.search(
             r"\b(?:plus|minus|times|multiplied by|divided by|divide|over)\b|[+*/%^()]",

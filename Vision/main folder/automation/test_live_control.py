@@ -31,6 +31,13 @@ class LiveUtilityCommandTests(unittest.TestCase):
     def test_does_not_consume_general_what_is_questions(self):
         self.assertIsNone(live_control.handle_utility_command("what is machine learning"))
 
+    def test_does_not_treat_url_paths_as_spoken_arithmetic(self):
+        self.assertIsNone(
+            live_control.handle_utility_command(
+                "Please learn this: https://youtu.be/dQw4w9WgXcQ"
+            )
+        )
+
     def test_live_command_uses_the_same_utility_handler(self):
         response = live_control.handle_live_command("calculate 25 times 4 plus 10")
         self.assertEqual(response, {"reply": "Calculation result: 110"})

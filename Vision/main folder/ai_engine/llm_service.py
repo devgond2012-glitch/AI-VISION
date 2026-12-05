@@ -33,7 +33,25 @@ def prepare_prompt(prompt):
     return limit_text(prompt.strip(), MAX_PROMPT_CHARS, "Prompt limit reached")
 
 
-def build_messages(prompt, session_id, web_context, memory_enabled=True):
+def _provider_name(model_provider):
+    return "OpenAI" if model_provider == "openai" else "Groq"
+
+
+def _provider_unavailable_reply(model_provider):
+    provider = _provider_name(model_provider)
+    return (
+        f"{provider} service se abhi jawab nahi mil saka. Network, API key, "
+        "aur model configuration check karke dobara try karein."
+    )
+
+
+def build_messages(
+    prompt,
+    session_id,
+    web_context,
+    memory_enabled=True,
+    include_history=True,
+):
     system_prompt = """
 You are VISION, a calm, capable, friendly and professional personal AI assistant.
 Identity facts: The Vision project was created and developed by Dev. You are not ChatGPT and you must not claim that OpenAI created the Vision project. Responses use the AI provider(s) configured for this installation. The repository contains separate laptop Flask, FastAPI, and Flutter mobile components; exact file counts depend on the current workspace. Do not claim the whole project contains only five Python modules.
@@ -59,7 +77,8 @@ Address the user respectfully as Sir when appropriate.
             "is required for them."
         )
     messages = [{"role": "system", "content": system_prompt}]
-    messages.extend(get_history(session_id)[-4:])
+    if include_history:
+        messages.extend(get_history(session_id)[-4:])
     if memory_enabled:
         remembered = profile_prompt(session_id)
         if remembered:
@@ -106,7 +125,7 @@ def ask_openai(messages, max_tokens=None, raise_errors=False):
         response.raise_for_status()
         return (response.json()["choices"][0]["message"].get("content") or "").strip()
     except Exception as exc:
-        print("OpenAI Error:", repr(exc))
+        print("OpenAI Error:", type(exc).__name__)
         if raise_errors:
             raise
         return ""
@@ -187,6 +206,7 @@ def ask_groq(
     memory_enabled=True,
     model_provider="groq",
     image_attachments=None,
+    include_history=True,
 ):
     image_attachments = image_attachments or []
     if image_attachments and model_provider != "openai":
@@ -203,8 +223,27 @@ def ask_groq(
     )
     web_context, sources = search_web(prompt) if should_search else ("", [])
     if must_search and not web_context:
-        return "Sir, is waqt live web search available nahi hai, isliye main latest/current information verify nahi kar sakta. Tavily API key, internet connection aur search service check karke dobara try karein."
-    messages = build_messages(prompt, session_id, web_context, memory_enabled=memory_enabled)
+        return (
+            "Sir, is waqt live web search available nahi hai, isliye main "
+            "latest/current information verify nahi kar sakta. Tavily ya "
+            "OpenAI API key, internet connection aur search service check "
+            "karke dobara try karein."
+        )
+    if include_history:
+        messages = build_messages(
+            prompt,
+            session_id,
+            web_context,
+            memory_enabled=memory_enabled,
+        )
+    else:
+        messages = build_messages(
+            prompt,
+            session_id,
+            web_context,
+            memory_enabled=memory_enabled,
+            include_history=False,
+        )
     if image_attachments:
         messages[-1]["content"] = [
             {"type": "text", "text": messages[-1]["content"]},
@@ -239,29 +278,36 @@ def ask_groq(
         })
         try:
             if model_provider == "openai":
-                reply = ask_openai(messages, max_tokens=512)
+                reply = ask_openai(messages, max_tokens=512, raise_errors=True)
             else:
                 reply = ask_groq_model(messages, max_completion_tokens=512, timeout=20.0)
             if not reply:
-                return "Maaf kijiye, abhi jawab nahi mil paaya. Ek baar phir boliye."
+                return (
+                    f"{_provider_name(model_provider)} ne empty response diya. "
+                    "Dobara try karein ya Settings mein doosra provider chunein."
+                )
             if sources:
                 reply += "\n\nSources:\n" + "\n".join(
                     f"- {source['title']}: {source['url']}" for source in sources
                 )
             if memory_enabled:
                 auto_learn_exchange(prompt, reply, session_id)
-            add_exchange(session_id, prompt, reply, MAX_HISTORY_MESSAGES)
+            if include_history:
+                add_exchange(session_id, prompt, reply, MAX_HISTORY_MESSAGES)
             return reply
         except Exception as exc:
-            print("Live AI Error:", repr(exc))
-            return "Maaf kijiye, AI service se abhi connect nahi ho paaya. Thodi der baad dobara boliye."
+            print(
+                f"{_provider_name(model_provider)} live AI error:",
+                type(exc).__name__,
+            )
+            return _provider_unavailable_reply(model_provider)
    
     try:
         if model_provider == "openai":
             groq_answer = ask_openai(
                 messages,
                 max_tokens=256 if concise_response else AI_MAX_COMPLETION_TOKENS,
-                raise_errors=bool(image_attachments),
+                raise_errors=True,
             )
         else:
             groq_answer = ask_groq_model(
@@ -272,7 +318,12 @@ def ask_groq(
 
         if image_attachments and not groq_answer:
             return "OpenAI could not analyze the attached image with the current model. Check the configured OpenAI model and try again."
-        reply = groq_answer or "Mujhe response nahi mila."
+        if not groq_answer:
+            return (
+                f"{_provider_name(model_provider)} ne empty response diya. "
+                "Dobara try karein ya Settings mein doosra provider chunein."
+            )
+        reply = groq_answer
 
         if sources:
             reply += "\n\nSources:\n" + "\n".join(
@@ -282,10 +333,11 @@ def ask_groq(
 
         if memory_enabled:
             auto_learn_exchange(prompt, reply, session_id)
-        add_exchange(session_id, prompt, reply, MAX_HISTORY_MESSAGES)
+        if include_history:
+            add_exchange(session_id, prompt, reply, MAX_HISTORY_MESSAGES)
 
         return reply
 
     except Exception as exc:
-        print("Groq Error:", repr(exc))
-        return "AI service mein problem aa gayi hai. Ek baar phir try karo."
+        print(f"{_provider_name(model_provider)} AI error:", type(exc).__name__)
+        return _provider_unavailable_reply(model_provider)

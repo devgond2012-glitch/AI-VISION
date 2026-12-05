@@ -193,10 +193,14 @@
 
     #input-area {
       position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 8px;
-      width: min(calc(100% - 48px), 850px); margin: 8px auto 22px; padding: 8px 9px 8px 12px;
-      border: 1px solid rgba(203, 213, 225, .17); border-radius: 18px;
-      background: rgba(25, 33, 46, .94); box-shadow: 0 12px 36px rgba(0, 0, 0, .24);
+      width: min(calc(100% - 48px), 850px); margin: 8px auto 22px; padding: 10px 12px;
+      border: 1px solid rgba(0, 149, 255, .7); border-radius: 20px;
+      background: rgba(2, 12, 33, .96);
+      box-shadow: 0 0 25px rgba(0, 129, 255, .22), inset 0 0 24px rgba(0, 104, 255, .1);
+      transition: border-color .2s ease, box-shadow .2s ease;
     }
+    #input-area:focus-within { border-color: rgba(35, 223, 255, .95); box-shadow: 0 0 32px rgba(0, 175, 255, .3), inset 0 0 25px rgba(0, 104, 255, .14); }
+    .voice-privacy-note { width: min(calc(100% - 48px), 850px); margin: -13px auto 14px; color: #91a1b4; font-size: 10px; line-height: 1.5; }
 
     #user-input {
       flex: 1; min-width: 0; min-height: 42px; max-height: 190px; padding: 10px 5px;
@@ -214,14 +218,14 @@
 
     button:hover:not(:disabled) { background-color: rgba(148, 163, 184, .18); }
     button:disabled { opacity: .6; cursor: not-allowed; }
-    #mic-btn { width: 37px; height: 37px; padding: 0; border: 0; background: transparent; color: #9aa9bb; font-size: 16px; }
-    #live-language-btn { height: 37px; padding: 0 8px; border-color: rgba(122, 166, 181, .22); background: rgba(91, 125, 144, .12); color: #a9bbc9; font-size: 11px; white-space: nowrap; }
-    #live-btn { display: inline-flex; align-items: center; gap: 6px; height: 37px; padding: 0 10px; border-color: rgba(122, 166, 181, .22); background: rgba(91, 125, 144, .12); color: #a9bbc9; font-size: 12px; }
+    #mic-btn, #chat-attachment { width: 37px; height: 37px; padding: 0; border: 1px solid rgba(0, 183, 255, .45); border-radius: 50%; background: rgba(0, 98, 255, .16); color: #20dfff; font-size: 16px; }
+    #live-language-btn { height: 37px; padding: 0 8px; border-color: rgba(0, 141, 255, .35); background: rgba(0, 81, 161, .21); color: #72dcff; font-size: 11px; white-space: nowrap; }
+    #live-btn { display: inline-flex; align-items: center; gap: 6px; height: 37px; padding: 0 10px; border-color: rgba(0, 141, 255, .35); background: rgba(0, 81, 161, .21); color: #72dcff; font-size: 12px; }
     #live-btn .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #8495a6; }
     #live-btn.active { border-color: rgba(94, 205, 174, .46); background: rgba(40, 145, 119, .2); color: #b5f2df; }
     #live-btn.active .live-dot { background: #62ddb1; box-shadow: 0 0 10px rgba(98, 221, 177, .85); }
-    #send-btn { width: 37px; height: 37px; padding: 0; border: 0; border-radius: 12px; background: #4c9c94; color: #061b1a; font-size: 20px; font-weight: 700; }
-    #send-btn:hover:not(:disabled) { background: #64b3a9; }
+    #send-btn { width: 37px; height: 37px; padding: 0; border: 1px solid rgba(0, 183, 255, .6); border-radius: 50%; background: #087cff; color: white; font-size: 20px; font-weight: 700; box-shadow: 0 0 15px rgba(0, 134, 255, .27); }
+    #send-btn:hover:not(:disabled) { background: #1592ff; }
 
     @keyframes fadeIn {
       from { opacity: 0; transform: translateY(5px); }
@@ -850,7 +854,7 @@
         <div class="header-banner">INTELLIGENCE <span>•</span> PRIVACY <span>•</span> CONTROL</div>
         <div id="header-tools">
           <span id="status" class="{{ 'configured' if ai_connected else 'needs-setup' }}">{{ "● AI Configured" if ai_connected else "● Setup Needed" }}</span>
-          <span id="model-indicator" title="Selected AI provider">Groq</span>
+          <span id="model-indicator" title="Selected AI provider">{{ ai_provider }}</span>
           <button id="panel-toggle" data-header-control="home" onclick="togglePanels()" title="Open AI system overview" aria-controls="dashboard-aside" aria-expanded="false"><span aria-hidden="true">☷</span><span class="button-label">System</span></button>
           <button id="header-settings" type="button" data-header-control="home" onclick="navigateTo('settings')" title="Open Settings">⚙ Settings</button>
           <button id="voice-toggle" data-header-control="voice" onclick="toggleVoice()" title="Toggle voice responses">🔊 ON</button>
@@ -905,9 +909,9 @@
           </div>
         </div>
         <aside id="dashboard-aside" aria-label="AI system overview" aria-hidden="true">
-          <button id="workspace-action" type="button" onclick="openPrompt('Show my VS Code project folder structure and all source code', 'workspace')">
-            <strong>⌘ &nbsp;Project structure &amp; code</strong>
-            <small>Folder tree aur source files line by line</small>
+          <button id="workspace-action" type="button" onclick="openPrompt('/vision/struc', 'workspace')">
+            <strong>⌘ &nbsp;Project structure</strong>
+            <small>Sanitized folder tree; source contents hide rahenge</small>
           </button>
           <section class="hud-panel status-card">
             <div class="status-orb" aria-hidden="true">◉</div>
@@ -917,7 +921,7 @@
           <section class="hud-panel service-list" aria-label="AI services and current activity">
             <div class="panel-heading"><h2>AI System Status</h2></div>
             <div class="system-state-row"><span>Current activity</span><strong id="system-activity">Ready when you are</strong></div>
-            <div class="system-state-row"><span>AI model</span><strong id="system-model">Groq</strong></div>
+            <div class="system-state-row"><span>AI model</span><strong id="system-model">{{ ai_provider }}</strong></div>
             <div class="system-state-row"><span>Saved memory</span><strong id="memory-status">Enabled · Local</strong></div>
             <div class="system-state-row"><span>Web search</span><strong id="search-status">{{ "Configured" if search_connected else "Not configured" }}</strong></div>
             <div class="system-state-row"><span>Voice output</span><strong id="voice-status">Enabled</strong></div>
@@ -951,7 +955,7 @@
             <button class="composer-toggle" type="button" id="search-toggle" aria-pressed="true" onclick="togglePreference('search')">◎ Auto-Search ON</button>
             <button class="composer-toggle" type="button" id="memory-toggle" aria-pressed="true" onclick="togglePreference('memory')">◉ Memory ON</button>
             <select class="model-select" id="model-select" aria-label="AI model" onchange="setModel(this.value)">
-              <option value="groq">✣ GPT-4 / Groq</option>
+              <option value="groq" {% if not groq_available %}disabled{% endif %}>✣ Groq{% if not groq_available %} (not configured){% endif %}</option>
               <option value="openai" {% if not openai_available %}disabled{% endif %}>✣ OpenAI{% if not openai_available %} (not configured){% endif %}</option>
             </select>
           </div>
@@ -963,7 +967,7 @@
           <div class="settings-row"><span>Spoken replies</span><button type="button" class="composer-toggle" onclick="toggleVoice()">♬ Voice ON</button></div>
           <div class="settings-row"><span>Automatic web search</span><button type="button" class="composer-toggle" onclick="togglePreference('search')">◎ Auto-Search ON</button></div>
           <div class="settings-row"><span>Personal memory</span><button type="button" class="composer-toggle" onclick="togglePreference('memory')">◉ Memory ON</button></div>
-          <div class="settings-row"><label for="settings-model">AI provider</label><select class="model-select" id="settings-model" onchange="setModel(this.value)"><option value="groq">Groq</option><option value="openai" {% if not openai_available %}disabled{% endif %}>OpenAI{% if not openai_available %} (not configured){% endif %}</option></select></div>
+          <div class="settings-row"><label for="settings-model">AI provider</label><select class="model-select" id="settings-model" onchange="setModel(this.value)"><option value="groq" {% if not groq_available %}disabled{% endif %}>Groq{% if not groq_available %} (not configured){% endif %}</option><option value="openai" {% if not openai_available %}disabled{% endif %}>OpenAI{% if not openai_available %} (not configured){% endif %}</option></select></div>
         </section>
       </section>
       <section id="chat-view" aria-label="Vision chat">
@@ -989,6 +993,7 @@
           <button id="live-btn" onclick="toggleLive()" title="Start continuous live voice commands" aria-pressed="false"><span class="live-dot" aria-hidden="true"></span><span>Live</span></button>
           <button id="send-btn" onclick="sendMessage()" title="Send message" aria-label="Send message">↑</button>
         </div>
+        <p class="voice-privacy-note">Microphone audio is transcribed by the configured speech service. Hosted recordings are sent to Groq; the Windows desktop app uses local Whisper.</p>
       </section>
       <section id="module-view" aria-live="polite" aria-label="Vision module" hidden>
         <div id="module-content"></div>
@@ -1035,14 +1040,23 @@
       window.dispatchEvent(new Event("vision-motion-change"));
     };
     document.body.classList.toggle("reduce-motion", reducedMotionEnabled);
-    let selectedModel = localStorage.getItem("vision_model") || "groq";
     const openAIAvailable = {{ "true" if openai_available else "false" }};
+    const groqAvailable = {{ "true" if groq_available else "false" }};
     const searchConfigured = {{ "true" if search_connected else "false" }};
-    if (selectedModel === "openai" && !openAIAvailable) selectedModel = "groq";
+    const defaultModel = openAIAvailable ? "openai" : groqAvailable ? "groq" : "groq";
+    const storedModel = localStorage.getItem("vision_model") || "";
+    const storedModelIsManual = localStorage.getItem("vision_model_manual") === "true";
+    const storedModelIsAvailable = storedModel === "openai"
+      ? openAIAvailable
+      : storedModel === "groq" && groqAvailable;
+    let selectedModel = storedModelIsManual && storedModelIsAvailable
+      ? storedModel
+      : defaultModel;
     localStorage.setItem("vision_model", selectedModel);
     let speechAudio = null;
     let speechRequest = null;
     let speechDone = null;
+    let speechUtterance = null;
     let speechObjectUrl = null;
     let speechAudioContext = null;
     let speechAnalyser = null;
@@ -1065,11 +1079,14 @@
     let microphoneSpeechDetected = false;
     let microphoneLastVoiceAt = 0;
     let microphoneStartedAt = 0;
+    let microphoneStopReason = "manual";
     let microphoneTranscribing = false;
     let liveLanguage = localStorage.getItem("vision_live_language") || "hi-IN";
     const MAX_MIC_RECORDING_MS = 30_000;
-    const LIVE_SILENCE_MS = 1_100;
-    const MIC_SILENCE_MS = 1_300;
+    const MIC_SPEECH_THRESHOLD = 0.012;
+    const MIC_SPEECH_START_TIMEOUT_MS = 8_000;
+    const LIVE_SILENCE_MS = 1_600;
+    const MIC_SILENCE_MS = 1_800;
     let sessionId = localStorage.getItem("vision_session_id") || crypto.randomUUID();
     localStorage.setItem("vision_session_id", sessionId);
     const validRoutes = new Set([
@@ -1417,17 +1434,13 @@
       const content = appendMessage("bot", `Vision: ${snapshot.reply}`);
       const output = document.createElement("section");
       output.className = "workspace-output";
-      output.setAttribute("aria-label", "VS Code workspace structure and source code");
+      output.setAttribute("aria-label", "VS Code workspace structure");
 
       const toolbar = document.createElement("div");
       toolbar.className = "workspace-toolbar";
       const title = document.createElement("strong");
-      title.textContent = `${snapshot.root_name} · ${snapshot.included_file_count} files`;
-      const toggleAll = document.createElement("button");
-      toggleAll.type = "button";
-      toggleAll.textContent = "Expand all code";
-      toggleAll.setAttribute("aria-label", "Expand or collapse all source files");
-      toolbar.append(title, toggleAll);
+      title.textContent = `${snapshot.root_name} · ${snapshot.entry_count} entries`;
+      toolbar.appendChild(title);
       output.appendChild(toolbar);
 
       const treeDetails = document.createElement("details");
@@ -1440,42 +1453,12 @@
       treeDetails.append(treeSummary, tree);
       output.appendChild(treeDetails);
 
-      const fileList = document.createElement("div");
-      fileList.className = "workspace-file-list";
-      const fileDetails = [];
-      (snapshot.files || []).forEach(file => {
-        const details = document.createElement("details");
-        details.className = "workspace-file";
-        const summary = document.createElement("summary");
-        summary.textContent = `${file.path} · ${file.lines} lines`;
-        const pre = document.createElement("pre");
-        const code = document.createElement("code");
-        code.textContent = file.content;
-        details.addEventListener("toggle", () => {
-          if (details.open && !details.dataset.loaded) {
-            pre.appendChild(code);
-            details.appendChild(pre);
-            details.dataset.loaded = "true";
-          }
-        });
-        details.appendChild(summary);
-        fileList.appendChild(details);
-        fileDetails.push(details);
-      });
-      output.appendChild(fileList);
-
-      toggleAll.addEventListener("click", () => {
-        const shouldExpand = toggleAll.textContent === "Expand all code";
-        fileDetails.forEach(details => { details.open = shouldExpand; });
-        toggleAll.textContent = shouldExpand ? "Collapse all code" : "Expand all code";
-      });
-
       if (snapshot.truncated || snapshot.unreadable_count) {
         const notice = document.createElement("p");
         notice.className = "workspace-notice";
         notice.textContent = snapshot.truncated
-          ? `${snapshot.omitted_file_count} source files limits/size ki wajah se omit hue.`
-          : `${snapshot.unreadable_count} files read nahi ho sake.`;
+          ? "Folder tree reached its entry limit."
+          : `${snapshot.unreadable_count} folder entries could not be read.`;
         output.appendChild(notice);
       }
 
@@ -1724,11 +1707,18 @@
 
     function setModel(model) {
       if (model === "openai" && !openAIAvailable) {
-        model = "groq";
-        setStatus("● OpenAI is not configured", "#ffb36b");
+        setStatus("● OpenAI is not configured", "#ff7777");
+        syncDashboardControls();
+        return;
+      }
+      if (model === "groq" && !groqAvailable) {
+        setStatus("● Groq is not configured", "#ff7777");
+        syncDashboardControls();
+        return;
       }
       selectedModel = model === "openai" ? "openai" : "groq";
       localStorage.setItem("vision_model", selectedModel);
+      localStorage.setItem("vision_model_manual", "true");
       syncDashboardControls();
     }
 
@@ -2087,7 +2077,7 @@
 
         if (data.workspace) {
           appendWorkspaceSnapshot(data.workspace);
-          saveChatMessage(historyMessage, data.reply || "Project source code shown.");
+          saveChatMessage(historyMessage, data.reply || "Project structure shown.");
           if (voiceEnabled && data.reply) speakText(data.reply);
           return;
         }
@@ -2225,7 +2215,10 @@ function cleanTextForSpeech(text) {
         closeSpeechVisualizer();
         if (speechAudio === audio) speechAudio = null;
         if (speechRequest === controller) speechRequest = null;
-        if (speechDone === finish) speechDone = null;
+        if (speechDone === finish) {
+          speechDone = null;
+          speechUtterance = null;
+        }
         if (speechObjectUrl) {
           URL.revokeObjectURL(speechObjectUrl);
           speechObjectUrl = null;
@@ -2254,21 +2247,78 @@ function cleanTextForSpeech(text) {
         setAssistantState("speaking", "I'm speaking your answer…");
         setStatus("● Speaking…", "#43dfff");
       };
-      audio.onerror = () => {
-        setAssistantState("error", "Local Windows voice playback failed.");
-        setStatus("● Local voice unavailable", "#ff7777");
-        finish();
+      let browserFallbackStarted = false;
+      const fallbackToBrowserSpeech = error => {
+        if (browserFallbackStarted || speechRequest !== controller) return;
+        browserFallbackStarted = true;
+        console.warn("Server speech unavailable; trying browser speech:", error);
+        if (speechAudio === audio) {
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+          speechAudio = null;
+        }
+        if (speechObjectUrl) {
+          URL.revokeObjectURL(speechObjectUrl);
+          speechObjectUrl = null;
+        }
+        closeSpeechVisualizer();
+        if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
+          setAssistantState("error", "Server speech and browser speech are unavailable.");
+          setStatus("● Voice unavailable", "#ff7777");
+          finish();
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = liveLanguage || navigator.language || "en";
+        const savedRate = Number(localStorage.getItem("vision_voice_rate") || "0");
+        utterance.rate = 1 + (Number.isFinite(savedRate) ? savedRate : 0) / 100;
+        utterance.rate = Math.max(0.7, Math.min(1.3, utterance.rate));
+        speechUtterance = utterance;
+        utterance.onstart = () => {
+          if (speechRequest !== controller) return;
+          setAssistantState("speaking", "I'm speaking your answer…");
+          setStatus("● Browser speech…", "#43dfff");
+        };
+        utterance.onend = () => {
+          if (speechRequest === controller) finish();
+        };
+        utterance.onerror = event => {
+          if (speechRequest !== controller) return;
+          const message = event.error === "canceled"
+            ? "Speech playback stopped."
+            : "Browser speech playback failed.";
+          setAssistantState("error", message);
+          setStatus("● Voice unavailable", "#ff7777");
+          finish();
+        };
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(utterance);
+        } catch (speechError) {
+          console.error("Browser speech could not start:", speechError);
+          setAssistantState("error", "Browser speech could not start.");
+          setStatus("● Voice unavailable", "#ff7777");
+          finish();
+        }
       };
 
-      setAssistantState("thinking", "Preparing local Windows voice…");
-      setStatus("● Preparing local voice…", "#43dfff");
+      audio.onerror = () => fallbackToBrowserSpeech(
+        new Error("Server audio could not be played.")
+      );
+      setAssistantState("thinking", "Preparing speech…");
+      setStatus("● Preparing voice…", "#43dfff");
       fetch("/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          voice_id: localStorage.getItem("vision_voice_id") || "",
-          speaking_rate: Number(localStorage.getItem("vision_voice_rate") || "0")
+          voice_id: localStorage.getItem("vision_voice_manual") === "true"
+            ? localStorage.getItem("vision_voice_id") || ""
+            : "",
+          speaking_rate: Number(localStorage.getItem("vision_voice_rate") || "0"),
+          language: liveLanguage
         }),
         signal: controller.signal
       })
@@ -2279,7 +2329,7 @@ function cleanTextForSpeech(text) {
             try {
               message = JSON.parse(detail).error || detail;
             } catch (_) {}
-            throw new Error(message || `Local voice returned ${response.status}.`);
+            throw new Error(message || `Server voice returned ${response.status}.`);
           }
           return response.blob();
         })
@@ -2292,11 +2342,7 @@ function cleanTextForSpeech(text) {
         })
           .catch(error => {
             if (error.name === "AbortError") return;
-            console.error("Local Windows voice playback error:", error);
-            const message = error.message || "Local Windows voice is unavailable.";
-            setAssistantState("error", message);
-            setStatus("● Local voice unavailable", "#ff7777");
-            finish();
+            fallbackToBrowserSpeech(error);
           });
       return audio;
     }
@@ -2305,6 +2351,12 @@ function cleanTextForSpeech(text) {
       if (speechRequest) {
         speechRequest.abort();
         speechRequest = null;
+      }
+      if (speechUtterance && window.speechSynthesis) {
+        speechUtterance.onend = null;
+        speechUtterance.onerror = null;
+        window.speechSynthesis.cancel();
+        speechUtterance = null;
       }
       if (speechAudio) {
         speechAudio.pause();
@@ -2373,8 +2425,11 @@ function cleanTextForSpeech(text) {
     }
 
     async function openMicrophone() {
+      if (!window.isSecureContext) {
+        throw new Error("Microphone access requires HTTPS or a trusted localhost connection.");
+      }
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-        throw new Error("Is desktop par local microphone recording supported nahi hai.");
+        throw new Error("This browser does not support microphone recording.");
       }
       if (!microphoneStream?.active) {
         if (!microphoneOpening) {
@@ -2441,18 +2496,18 @@ function cleanTextForSpeech(text) {
       const response = await fetch("/voice/transcribe", { method: "POST", body });
       const result = await response.json();
       if (!response.ok) {
-        throw new Error(result.error || `Local speech recognition failed (${response.status}).`);
+        throw new Error(result.error || `Speech recognition failed (${response.status}).`);
       }
       return String(result.text || "").trim();
     }
 
     function reportMicrophoneError(error) {
       const message = error.name === "NotAllowedError" || error.name === "SecurityError"
-        ? "Desktop app ko microphone permission dein, phir dobara try karein."
-        : error.message || "Local microphone start nahi ho saka.";
-      console.error("Offline microphone error:", error);
+        ? "Browser ko microphone permission dein, phir dobara try karein."
+        : error.message || "Microphone start nahi ho saka.";
+      console.error("Microphone error:", error);
       setAssistantState("error", message);
-      setStatus("● Offline mic unavailable", "#ff7777");
+      setStatus("● Microphone unavailable", "#ff7777");
       window.VisionModules?.setVoiceStatus(message, "error");
       if (document.body.classList.contains("chat-open")) {
         appendMessage("bot", `Vision: ${message}`);
@@ -2476,7 +2531,7 @@ function cleanTextForSpeech(text) {
         }
         const volume = Math.sqrt(energy / samples.length);
         window.AIStateContext?.setLevel(Math.min(1, volume * 4));
-        if (volume > 0.018) {
+        if (volume > MIC_SPEECH_THRESHOLD) {
           microphoneSpeechDetected = true;
           microphoneLastVoiceAt = Date.now();
         }
@@ -2497,10 +2552,20 @@ function cleanTextForSpeech(text) {
         const silenceLimit = microphoneMode === "live"
           ? LIVE_SILENCE_MS
           : MIC_SILENCE_MS;
-        if (
-          elapsed >= MAX_MIC_RECORDING_MS ||
-          (microphoneSpeechDetected && Date.now() - microphoneLastVoiceAt >= silenceLimit)
+        if (elapsed >= MAX_MIC_RECORDING_MS) {
+          microphoneStopReason = "max-duration";
+        } else if (
+          !microphoneSpeechDetected &&
+          elapsed >= MIC_SPEECH_START_TIMEOUT_MS
         ) {
+          microphoneStopReason = "no-speech";
+        } else if (
+          microphoneSpeechDetected &&
+          Date.now() - microphoneLastVoiceAt >= silenceLimit
+        ) {
+          microphoneStopReason = "silence";
+        }
+        if (microphoneStopReason !== "manual") {
           microphoneRecorder.stop();
           microphoneMonitorFrame = null;
           return;
@@ -2516,9 +2581,9 @@ function cleanTextForSpeech(text) {
         "audio/ogg;codecs=opus",
         "audio/mp4"
       ];
-      const mimeType = preferredTypes.find(type =>
-        window.MediaRecorder.isTypeSupported(type)
-      );
+      const mimeType = typeof window.MediaRecorder.isTypeSupported === "function"
+        ? preferredTypes.find(type => window.MediaRecorder.isTypeSupported(type))
+        : "";
       const recorder = new MediaRecorder(
         microphoneStream,
         mimeType ? { mimeType } : undefined
@@ -2528,6 +2593,7 @@ function cleanTextForSpeech(text) {
       microphoneSpeechDetected = false;
       microphoneLastVoiceAt = Date.now();
       microphoneStartedAt = Date.now();
+      microphoneStopReason = "manual";
       recorder.ondataavailable = event => {
         if (event.data.size) microphoneChunks.push(event.data);
       };
@@ -2536,6 +2602,7 @@ function cleanTextForSpeech(text) {
         if (recorder.state === "recording") recorder.stop();
       };
       recorder.onstop = () => {
+        const stopReason = microphoneStopReason;
         if (microphoneStopTimer) {
           clearTimeout(microphoneStopTimer);
           microphoneStopTimer = null;
@@ -2545,11 +2612,14 @@ function cleanTextForSpeech(text) {
         });
         microphoneChunks = [];
         if (microphoneRecorder === recorder) microphoneRecorder = null;
-        onStop(blob);
+        onStop(blob, stopReason);
       };
       recorder.start(250);
       microphoneStopTimer = setTimeout(() => {
-        if (recorder.state === "recording") recorder.stop();
+        if (recorder.state === "recording") {
+          microphoneStopReason = "max-duration";
+          recorder.stop();
+        }
       }, MAX_MIC_RECORDING_MS);
       startMicrophoneMonitor();
       return recorder;
@@ -2563,17 +2633,25 @@ function cleanTextForSpeech(text) {
       if (!liveActive || liveProcessing || !microphoneStream?.active) return;
       try {
         microphoneMode = "live";
-        setAssistantState("listening", "Offline mic listening… speak now");
-        setStatus("● Offline live listening", "#62ddb1");
-        createMicrophoneRecorder(async blob => {
+        setAssistantState("listening", "Listening… speak now");
+        setStatus("● Live listening", "#62ddb1");
+        createMicrophoneRecorder(async (blob, stopReason) => {
           if (!liveActive) return;
+          if (stopReason === "no-speech") {
+            setAssistantState("listening", "Didn't hear anything; still listening");
+            setStatus("● No speech detected; still listening", "#e9c46a");
+            setTimeout(() => {
+              if (liveActive) startLiveSegment();
+            }, 500);
+            return;
+          }
           if (blob.size < 1_000) {
             startLiveSegment();
             return;
           }
           liveProcessing = true;
-          setAssistantState("thinking", "Offline model is transcribing…");
-          setStatus("● Local transcription", "#e9c46a");
+          setAssistantState("thinking", "Transcribing audio…");
+          setStatus("● Transcribing…", "#e9c46a");
           try {
             const commandText = await transcribeMicrophoneAudio(blob);
             if (isStopListeningCommand(commandText)) {
@@ -2602,54 +2680,92 @@ function cleanTextForSpeech(text) {
     function toggleLive() {
       if (liveActive) {
         stopLiveListening();
-        return;
+        return Promise.resolve(false);
       }
       if (microphoneTranscribing) {
         setStatus("● Finish the current transcription first", "#e9c46a");
-        return;
+        return Promise.resolve(false);
       }
       setLiveState(true);
-      appendMessage("bot", "Offline live mode on hai. Boliye; command ke baad thoda rukenge to main sun kar jawab dunga. Band karne ke liye Live button dabayein.");
+      appendMessage("bot", "Live mode on hai. Boliye; command ke baad thoda rukenge to main sun kar jawab dunga. Band karne ke liye Live button dabayein.");
       if (isListening && microphoneMode === "single") {
         microphoneRequestId += 1;
         microphoneMode = "switch-live";
         microphoneRecorder?.stop();
-        return;
+        return Promise.resolve(true);
       }
       const requestId = ++microphoneRequestId;
-      openMicrophone()
+      return openMicrophone()
         .then(() => {
           if (requestId !== microphoneRequestId || !liveActive) {
             if (!liveActive && !microphoneStarting) releaseMicrophone();
-            return;
+            return false;
           }
           startLiveSegment();
+          return true;
         })
         .catch(error => {
-          if (requestId !== microphoneRequestId) return;
+          if (requestId !== microphoneRequestId) return false;
           setLiveState(false);
           releaseMicrophone();
           reportMicrophoneError(error);
+          return false;
         });
     }
 
+    function asksAboutScreen(text) {
+      return /\b(?:screen|screenshot|display|visible|showing|what(?:'s| is) this|what do you see|explain this|this|yeh?|yahan|yaha|iska|iski|isko|iss(?:ka|ki|ko|pe|par)?|dekh(?:o|na)?|dikha(?:o)?|padh(?:o)?)\b|is par|स्क्रीन|स्क्रीनशॉट|डिस्प्ले|यह|ये|इस|यहाँ|यहां|देख|दिख|पढ़|बताओ|समझाओ/iu.test(text);
+    }
+
     async function runLiveCommand(commandText) {
-      navigateTo("chat");
-      appendMessage("user", commandText);
-      const typing = getTypingMessage();
+      const keepLivePage = currentRoute === "live";
+      const wantsScreen = keepLivePage && asksAboutScreen(commandText);
+      if (keepLivePage) {
+        window.VisionModules?.showLiveMessage("user", commandText);
+      } else {
+        navigateTo("chat");
+        appendMessage("user", commandText);
+      }
+
+      const typing = keepLivePage ? null : getTypingMessage();
       const controller = new AbortController();
       const requestTimeout = setTimeout(() => controller.abort(), 30000);
       try {
-        const response = await fetch("/live/command", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        let screenFrame = null;
+        if (wantsScreen) {
+          screenFrame = await window.VisionModules?.captureLiveScreenFrame?.();
+          if (!screenFrame) {
+            throw new Error(
+              "I can't see a screen yet. Start screen sharing or use Analyze screenshot, then ask again."
+            );
+          }
+        }
+        if (keepLivePage && !liveActive) return;
+
+        let requestBody;
+        const headers = {};
+        if (screenFrame) {
+          requestBody = new FormData();
+          requestBody.append("text", commandText);
+          requestBody.append("session_id", sessionId);
+          requestBody.append("auto_search", "false");
+          requestBody.append("memory_enabled", "false");
+          requestBody.append("model", "openai");
+          requestBody.append("screen", screenFrame, "vision-live-screen.jpg");
+        } else {
+          headers["Content-Type"] = "application/json";
+          requestBody = JSON.stringify({
             text: commandText,
             session_id: sessionId,
             auto_search: autoSearchEnabled,
             memory_enabled: memoryEnabled,
             model: selectedModel
-          }),
+          });
+        }
+        const response = await fetch("/live/command", {
+          method: "POST",
+          headers,
+          body: requestBody,
           signal: controller.signal
         });
         if (!response.ok) {
@@ -2657,10 +2773,16 @@ function cleanTextForSpeech(text) {
           throw new Error(`Server returned ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ""}`);
         }
         const data = await response.json();
-        typing.remove();
+        typing?.remove();
         if (data.workspace) {
           appendWorkspaceSnapshot(data.workspace);
-          saveChatMessage(commandText, data.reply || "Project source code shown.");
+          if (keepLivePage) {
+            window.VisionModules?.showLiveMessage(
+              "assistant",
+              data.reply || "Project structure shown."
+            );
+          }
+          saveChatMessage(commandText, data.reply || "Project structure shown.");
           if (voiceEnabled && data.reply) {
             await new Promise(resolve => {
               if (!speakText(data.reply, resolve)) resolve();
@@ -2670,11 +2792,18 @@ function cleanTextForSpeech(text) {
         }
         if (data.image) {
           appendMessage("bot", data.image, true);
+          if (keepLivePage) {
+            window.VisionModules?.showLiveMessage("assistant", "Image generated successfully.");
+          }
           saveChatMessage(commandText, "Image generated");
           if (voiceEnabled) speakText("Image generated successfully.");
           return;
         }
-        const content = appendMessage("bot", data.reply || "Live command ka response nahi mila.");
+        const reply = data.reply || "Live command ka response nahi mila.";
+        const content = keepLivePage ? null : appendMessage("bot", reply);
+        if (keepLivePage) {
+          window.VisionModules?.showLiveMessage("assistant", reply);
+        }
         if (data.url) {
           const link = document.createElement("a");
           link.href = data.url;
@@ -2682,7 +2811,7 @@ function cleanTextForSpeech(text) {
           link.rel = "noopener noreferrer";
           link.className = "video-link";
           link.textContent = "Open website";
-          content.append(document.createElement("br"), link);
+          if (content) content.append(document.createElement("br"), link);
         }
         if (data.pdf_url) {
           const link = document.createElement("a");
@@ -2690,7 +2819,7 @@ function cleanTextForSpeech(text) {
           link.download = data.filename || "Vision-summary.pdf";
           link.className = "video-link";
           link.textContent = "Download summary PDF";
-          content.append(document.createElement("br"), link);
+          if (content) content.append(document.createElement("br"), link);
         }
         saveChatMessage(commandText, data.reply || "Live command complete.");
         if (data.job_id && data.status_url) checkVideoStatus(data.status_url);
@@ -2703,11 +2832,16 @@ function cleanTextForSpeech(text) {
           });
         }
       } catch (error) {
-        typing.remove();
+        typing?.remove();
         const message = error.name === "AbortError"
           ? "Jawab aane mein zyada waqt lag raha hai. Server ya AI connection check karke dobara boliye."
           : `Live request poori nahi ho saki: ${error.message}`;
-        appendMessage("bot", message);
+        if (keepLivePage) {
+          window.VisionModules?.showLiveMessage("assistant", message);
+          window.VisionModules?.setStatus(message, "error");
+        } else {
+          appendMessage("bot", message);
+        }
         setStatus("● Reply failed", "#ff7777");
       } finally {
         clearTimeout(requestTimeout);
@@ -2724,7 +2858,7 @@ function cleanTextForSpeech(text) {
         return;
       }
       if (microphoneTranscribing) {
-        setStatus("● Offline model transcribing…", "#e9c46a");
+        setStatus("● Finishing transcription…", "#e9c46a");
         return;
       }
       if (isListening && microphoneMode === "single") {
@@ -2753,24 +2887,34 @@ function cleanTextForSpeech(text) {
         }
         microphoneMode = "single";
         isListening = true;
-        setAssistantState("listening", "Offline mic listening… speak now");
-        setStatus("● Recording offline… tap mic to finish", "#ff7777");
+        setAssistantState("listening", "Listening… speak now");
+        setStatus("● Recording… tap mic to finish", "#ff7777");
         try {
-          createMicrophoneRecorder(async blob => {
+          createMicrophoneRecorder(async (blob, stopReason) => {
             isListening = false;
             if (microphoneMode === "switch-live" && liveActive) {
               startLiveSegment();
               return;
             }
             if (microphoneMode !== "single") return;
+            if (stopReason === "no-speech") {
+              microphoneMode = "idle";
+              releaseMicrophone();
+              setAssistantState("idle", "Ready when you are");
+              setStatus("● No speech detected", "#e9c46a");
+              if (document.body.classList.contains("chat-open")) {
+                appendMessage("bot", "Awaaz nahi mili. Mic dabakar dobara boliye.");
+              }
+              return;
+            }
             microphoneMode = "transcribing";
             microphoneTranscribing = true;
             if (microphoneMonitorFrame) {
               cancelAnimationFrame(microphoneMonitorFrame);
               microphoneMonitorFrame = null;
             }
-            setAssistantState("thinking", "Offline model is transcribing…");
-            setStatus("● Local transcription", "#e9c46a");
+            setAssistantState("thinking", "Transcribing audio…");
+            setStatus("● Transcribing…", "#e9c46a");
 
             let transcript = "";
             try {
@@ -2856,6 +3000,11 @@ function cleanTextForSpeech(text) {
 
     window.VisionVoice = {
       listen: startListening,
+      startLive: () => liveActive ? Promise.resolve(true) : toggleLive(),
+      stopLive: () => {
+        if (liveActive) stopLiveListening(false);
+      },
+      isLive: () => liveActive,
       stopAudio: stopVoice,
       toggleMute: () => {
         toggleVoice();
