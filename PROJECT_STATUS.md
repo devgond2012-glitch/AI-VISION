@@ -5,9 +5,10 @@ Updated: 2026-12-05
 ## Summary
 
 The existing Flask/Jinja/JavaScript dashboard remains the Render application;
-PyWebView provides the Windows desktop shell. The code changes below are local
-and tested, but not yet published or deployed. The assistant cannot inspect
-the user's Copilot credit balance; the user estimates about 10% remains.
+PyWebView provides the Windows desktop shell. The code changes below are
+locally committed and tested, but not yet published to GitHub or deployed.
+The assistant cannot inspect the user's Copilot credit balance; the user
+estimates about 10% remains.
 
 ## Completed locally
 
@@ -35,12 +36,17 @@ the user's Copilot credit balance; the user estimates about 10% remains.
 
 ## Git and publication
 
-- Branch: `main`; local HEAD and remote `origin/main` both point to
+- Branch: `main`; implementation commit is
+  `e8d07eb81c36a7442e0be43647de0f41f160a934`, followed by a report-only
+  refresh commit. Remote `origin/main` remains at
   `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
 - Remote: `https://github.com/devgond2012-glitch/AI-VISION`.
-- Existing `.gitignore` change is staged; other approved work is unstaged.
+- All 26 reviewed files, including `.gitignore`, are committed locally; the
+  report-only refresh records the failed push and current handover state.
+- The worktree is clean after the follow-up commit.
+- The first push failed because GitHub authentication could not prompt. The
+  owner has since confirmed authentication is ready; no retry has been made.
 - No tracked files are deleted. No `.env` or `app/backend` paths are tracked.
-- No commit or push has been made for the current work.
 
 ## Render
 
@@ -56,9 +62,9 @@ the user's Copilot credit balance; the user estimates about 10% remains.
 
 ## Remaining / next action
 
-1. Owner adds `OPENAI_API_KEY` in Render Environment settings (and
+1. Push `main` normally (no force), then verify the remote has both local
+   commits.
+2. Owner adds `OPENAI_API_KEY` in Render Environment settings (and
    `TAVILY_API_KEY` if desired), without sharing the values in chat.
-2. Review and stage only the intended project changes, commit without
-   rewriting history, push `main`, and verify the resulting Render deploy and
-   public URL.
-3. Then continue the image/video-generation and Android/input audits.
+3. Verify the resulting GitHub commit, Render deploy, and public health URL.
+4. Then continue the image/video-generation and Android/input audits.

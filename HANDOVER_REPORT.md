@@ -47,11 +47,13 @@ Updated: 2026-12-05
 
 ## PARTIALLY COMPLETED
 
-- **GitHub publication:** repository and remote were verified, but current
-  work has not been committed or pushed. Local and remote `main` both point
-  to `8fde15705d1786235b75c222ab7b53c9fe85ed23`; no branch divergence was
-  observed. The existing `.gitignore` change is staged; other work remains
-  unstaged. Do not lose or overwrite that staged change.
+- **GitHub publication:** the reviewed changes are committed locally as
+  `e8d07eb81c36a7442e0be43647de0f41f160a934`, but not pushed. A follow-up
+  report-only commit records this publication state. Local `main` is two
+  commits ahead of remote `main` at
+  `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
+  The first push failed because the auth prompt was unavailable; the owner
+  has since confirmed GitHub authentication is ready.
 - **Render deployment:** service is already live at the existing commit
   `8fde157`. Public URL: <https://vision-ai-dashboard.onrender.com>.
   `/health` returned `200 {"ok":true}` on the last check (one earlier request
@@ -74,13 +76,18 @@ Updated: 2026-12-05
 ## CURRENT TECHNICAL STATE
 
 - Branch: `main`.
-- Latest local commit: `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
+- Latest implementation commit: `e8d07eb81c36a7442e0be43647de0f41f160a934`
+  (`Fix Live voice, screen capture, and web search`), followed by a report-only
+  refresh commit.
 - Remote: <https://github.com/devgond2012-glitch/AI-VISION>.
-- Remote `main` matched local HEAD at the time of this audit.
-- Current worktree contains modifications to README, Render configuration,
-  Flask/AI/voice/workspace/learning code, tests, and dashboard assets, plus
-  untracked architecture/progress/status/handover documents.
-- `.gitignore` is already staged. Other changes were not staged at handover.
+- Remote `main` remains at `8fde15705d1786235b75c222ab7b53c9fe85ed23`.
+- Commit `e8d07eb` contains reviewed source, tests, `.gitignore`, Render
+  config, README, architecture/progress/status, and handover documents.
+- A report-only commit follows `e8d07eb`; it records this publication attempt.
+  The worktree is clean after that commit.
+- The first `git push origin main` failed because the credential prompt was
+  unavailable. The owner has since confirmed authentication is ready for one
+  retry.
 - No tracked deletions were found. No `.env` files or `app/backend` paths are
   tracked. Do not inspect, stage, or modify the protected `app/backend`
   reparse-point tree.
@@ -109,12 +116,12 @@ Updated: 2026-12-05
 
 ## EXACT NEXT ACTION
 
-The owner should add `OPENAI_API_KEY` (and optionally `TAVILY_API_KEY`)
-directly in Render Dashboard → `vision-ai-dashboard` → Environment. Do not
-paste the values into chat. Then stage only reviewed source/docs/tests, confirm
-no `.env` or protected files are staged, run final checks, commit normally,
-push `main` without force, and verify the new Render deployment and health
-endpoint.
+The owner has confirmed GitHub authentication is ready. Push `main` normally
+(do not force or rewrite history) and verify that remote `main` contains both
+local commits. The owner must also add
+`OPENAI_API_KEY` (and optionally `TAVILY_API_KEY`) directly in Render
+Dashboard → `vision-ai-dashboard` → Environment; never paste values into
+chat. Verify the resulting deployment and `/health` endpoint.
 
 After publication, continue with image/video generation, then Android and
 remaining inputs. Do not restart the project or repeat the completed Live,
@@ -128,18 +135,16 @@ provider, and search work without a reproducible failure.
 > files. Preserve the existing Flask/Jinja/JavaScript dashboard, PyWebView
 > desktop wrapper, separate FastAPI/Flutter components, Git history, and all
 > local changes. Do not read or publish `.env` files; do not inspect or touch
-> the protected `app/backend` reparse-point tree. The local and remote `main`
-> branches were both at `8fde157` when last checked; `.gitignore` is already
-> staged and other changes are unstaged. Render's existing app is
-> `https://vision-ai-dashboard.onrender.com`, but the latest local changes
-> were not deployed. Render needs the owner to enter `OPENAI_API_KEY`
-> (optionally `TAVILY_API_KEY`) directly in its Environment settings; never
-> request or transmit those values. Live voice/single-frame screen analysis,
-> OpenAI provider default, and OpenAI Responses web-search fallback are
-> implemented; 93 automation tests passed, with a final focused 26-test route
-> run. Start by confirming the owner completed the Render secret step, then
-> review the staged/unstaged diff and secret exclusions, run the focused/full
-> tests and `git diff --check`, commit with the required Copilot coauthor
-> trailer, push normally without force, and verify Render's deploy and `/health`.
-> Do not repeat completed work. Next feature priorities are image/video
-> generation, remaining inputs/attachments, and Android testing.
+> the protected `app/backend` reparse-point tree. Local `main` contains the
+> implementation commit `e8d07eb` plus a report-only follow-up; remote `main`
+> remains at `8fde157`. The first push failed because the GitHub auth prompt
+> was unavailable, but the owner has confirmed authentication is now ready.
+> Render's existing app is
+> `https://vision-ai-dashboard.onrender.com`; new changes are not deployed.
+> The owner must enter Render API keys directly; never request or transmit
+> secret values. Live voice/single-frame screen analysis, OpenAI provider
+> default, and OpenAI Responses web-search fallback are implemented; 93
+> automation tests passed, with a final focused 26-test route run. After
+> push `main` normally without force, verify both remote commits, and monitor
+> Render `/health`. Next priorities: image/video generation, remaining inputs,
+> and Android testing.
