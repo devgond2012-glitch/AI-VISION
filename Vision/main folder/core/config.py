@@ -21,7 +21,7 @@ else:
     BASE_DIR = os.path.abspath(os.path.join(MAIN_DIR, os.pardir))
     APP_DATA_DIR = Path(BASE_DIR)
 
-# Locate and load the environment file from main folder or project root
+# Locate and load environment files from highest to lowest priority without overwriting
 ENV_CANDIDATES = [
     str(APP_DATA_DIR / ".env.local"),
     os.path.join(MAIN_DIR, ".env.local"),
@@ -30,8 +30,12 @@ ENV_CANDIDATES = [
     os.path.join(BASE_DIR, ".env"),
 ]
 ENV_FILE = next((path for path in ENV_CANDIDATES if os.path.isfile(path)), None)
-if ENV_FILE:
-    load_dotenv(dotenv_path=ENV_FILE)
+_seen_env_paths = set()
+for _env_path in ENV_CANDIDATES:
+    _resolved_env = os.path.abspath(_env_path)
+    if _resolved_env not in _seen_env_paths and os.path.isfile(_resolved_env):
+        _seen_env_paths.add(_resolved_env)
+        load_dotenv(dotenv_path=_resolved_env, override=False)
 
 OUTPUT_DIR = os.path.join(BASE_DIR, "generated")
 MEMORY_FILE = os.path.join(BASE_DIR, "memory.json")
@@ -50,7 +54,7 @@ MAX_SEARCH_CONTEXT_CHARS = int(os.getenv("MAX_SEARCH_CONTEXT_CHARS", "16000"))
 MAX_LEARNED_NOTE_CHARS = int(os.getenv("MAX_LEARNED_NOTE_CHARS", "4000"))
 
 GROQ_KEY = os.getenv("GROQ_API_KEY")
-OPENAI_KEY = os.getenv("OPENAI_API_KEY")
+GEMINI_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 _hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN")
 HF_TOKEN = (
     _hf_token
@@ -59,8 +63,8 @@ HF_TOKEN = (
 )
 HF_IMAGE_MODEL = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
 TAVILY_KEY = os.getenv("TAVILY_API_KEY")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 AI_MAX_COMPLETION_TOKENS = int(os.getenv("AI_MAX_COMPLETION_TOKENS", "4096"))
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)

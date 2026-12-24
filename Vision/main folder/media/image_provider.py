@@ -1,8 +1,6 @@
 import base64
-import io
 import os
 import requests
-from PIL import Image
 
 from core.config import HF_IMAGE_MODEL, HF_TOKEN
 
@@ -25,15 +23,15 @@ def get_hf_model():
 
 
 def check_image_engine():
-    token = get_hf_token()
-    configured = bool(token)
+    hf_token = get_hf_token()
+    configured = bool(hf_token)
     return {
         "provider": "Hugging Face Inference",
         "model": get_hf_model(),
         "configured": configured,
         "error": None if configured else (
-            "Set HF_TOKEN in the project .env.local file. Create a Hugging Face token "
-            "with Inference Providers permission, then restart Vision."
+            "Set HF_TOKEN in the server environment or desktop .env.local file, "
+            "then restart Vision."
         ),
     }
 
@@ -42,11 +40,60 @@ def _decode_image(encoded):
     try:
         return base64.b64decode(encoded, validate=True)
     except (ValueError, TypeError) as exc:
-        raise ImageGenerationError("Hugging Face returned invalid image data.") from exc
+        raise ImageGenerationError("Image provider returned invalid base64 image data.") from exc
 
 
-def _try_openai_style_router(provider, model_name, prompt, token):
-    """Attempt image generation using HF OpenAI-compatible router endpoints."""
+def _extract_error_detail(response):
+    try:
+        body = response.json()
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                return str(err.get("message") or err)
+            if err:
+                return str(err)
+            if body.get("message"):
+                return str(body["message"])
+    except ValueError:
+        pass
+    return (response.text or "").strip()[:240]
+
+
+def _classify_http_error(provider_label, status, detail, model_name=""):
+    lower = (detail or "").lower()
+    if status == 401:
+        return ImageGenerationError(
+            f"{provider_label} rejected credentials (HTTP 401). Check your API token.",
+            status_code=401,
+        )
+    if status == 402 or "credit" in lower or "billing" in lower or "quota" in lower:
+        return ImageGenerationError(
+            f"{provider_label} requires available credits or billing (HTTP {status}).",
+            status_code=402,
+        )
+    if status == 403:
+        return ImageGenerationError(
+            f"{provider_label} denied access to {model_name or 'the requested model'} (HTTP 403).",
+            status_code=403,
+        )
+    if status == 429:
+        return ImageGenerationError(
+            f"{provider_label} rate limit reached (HTTP 429). Please wait and try again.",
+            status_code=429,
+        )
+    if status == 503:
+        return ImageGenerationError(
+            f"{provider_label} model is loading or temporarily unavailable (HTTP 503).",
+            status_code=503,
+        )
+    return ImageGenerationError(
+        f"{provider_label} rejected the request (HTTP {status}): {detail or 'Unknown error'}",
+        status_code=status,
+    )
+
+
+def _try_hf_router(provider, model_name, prompt, token, timeout=35):
+    """Attempt image generation via HF OpenAI-compatible router."""
     url = f"https://router.huggingface.co/{provider}/v1/images/generations"
     response = requests.post(
         url,
@@ -60,7 +107,7 @@ def _try_openai_style_router(provider, model_name, prompt, token):
             "size": "1024x1024",
             "response_format": "b64_json",
         },
-        timeout=90,
+        timeout=timeout,
     )
     if response.status_code == 200:
         data = response.json()
@@ -68,50 +115,46 @@ def _try_openai_style_router(provider, model_name, prompt, token):
         if items and isinstance(items, list):
             b64_str = items[0].get("b64_json")
             if b64_str:
-                return _decode_image(b64_str)
-    return None
+                return _decode_image(b64_str), None
+        return None, ImageGenerationError("Hugging Face returned an empty image payload.", status_code=502)
+
+    detail = _extract_error_detail(response)
+    return None, _classify_http_error(f"Hugging Face ({provider})", response.status_code, detail, model_name)
 
 
-def _try_serverless_inference(model_name, prompt, token):
-    """Attempt image generation using HF Serverless Inference API endpoints."""
-    endpoints = [
-        f"https://router.huggingface.co/hf-inference/models/{model_name}",
-        f"https://api-inference.huggingface.co/models/{model_name}",
-        "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
-        "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0",
-    ]
-    for url in endpoints:
-        try:
-            response = requests.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                    "x-use-cache": "false",
-                },
-                json={"inputs": prompt},
-                timeout=90,
-            )
-            if response.status_code == 200:
-                raw_bytes = response.content
-                # Verify that response is a valid image (PNG/JPEG)
-                if raw_bytes and (
-                    raw_bytes.startswith(b"\x89PNG")
-                    or raw_bytes.startswith(b"\xff\xd8\xff")
-                    or raw_bytes.startswith(b"RIFF")
-                ):
-                    return raw_bytes
-        except Exception:
-            continue
-    return None
+def _try_hf_serverless(model_name, prompt, token, timeout=40):
+    """Attempt image generation via current HF Router Serverless Inference endpoint."""
+    url = f"https://router.huggingface.co/hf-inference/models/{model_name}"
+    response = requests.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "x-use-cache": "false",
+        },
+        json={"inputs": prompt},
+        timeout=timeout,
+    )
+    if response.status_code == 200:
+        raw_bytes = response.content
+        if raw_bytes and (
+            raw_bytes.startswith(b"\x89PNG")
+            or raw_bytes.startswith(b"\xff\xd8\xff")
+            or raw_bytes.startswith(b"RIFF")
+        ):
+            return raw_bytes, None
+        return None, ImageGenerationError("Hugging Face returned non-image response bytes.", status_code=502)
+
+    detail = _extract_error_detail(response)
+    return None, _classify_http_error("Hugging Face (hf-inference)", response.status_code, detail, model_name)
 
 
 def generate_image(prompt):
-    token = get_hf_token()
-    if not token:
+    hf_token = get_hf_token()
+    if not hf_token:
         raise ImageGenerationError(
-            "Hugging Face image generation is not configured. Add HF_TOKEN "
-            "to the project .env.local file and restart Vision.",
+            "Image generation is not configured. Set HF_TOKEN in "
+            "the server environment or desktop .env.local file, then restart Vision.",
             status_code=503,
         )
 
@@ -120,77 +163,34 @@ def generate_image(prompt):
         raise ImageGenerationError("Image prompt cannot be empty.", status_code=400)
 
     model_name = get_hf_model()
-    last_error_message = None
-    last_status = 502
+    last_error = None
 
-    # 1. Try providers via router (nscale, fal-ai, together)
-    for provider in ("nscale", "together", "fal-ai"):
+    for provider in ("hf-inference", "nscale", "together", "fal-ai"):
         try:
-            img = _try_openai_style_router(provider, model_name, clean_prompt, token)
+            if provider == "hf-inference":
+                img, err = _try_hf_serverless(model_name, clean_prompt, hf_token)
+            else:
+                img, err = _try_hf_router(provider, model_name, clean_prompt, hf_token)
             if img:
                 return img
+            if err is not None:
+                last_error = err
+                if err.status_code in (401, 402):
+                    break
+        except requests.exceptions.Timeout:
+            last_error = ImageGenerationError(
+                f"Hugging Face ({provider}) timed out.", status_code=504
+            )
+        except requests.exceptions.ConnectionError:
+            last_error = ImageGenerationError(
+                "Could not connect to Hugging Face Inference. Check internet connection.",
+                status_code=502,
+            )
+        except ImageGenerationError as exc:
+            last_error = exc
         except Exception as exc:
-            last_error_message = str(exc)
+            last_error = ImageGenerationError(f"Hugging Face ({provider}) error: {exc}", status_code=502)
 
-    # 2. Try Hugging Face Serverless Inference fallback
-    try:
-        serverless_img = _try_serverless_inference(model_name, clean_prompt, token)
-        if serverless_img:
-            return serverless_img
-    except Exception as exc:
-        last_error_message = str(exc)
-
-    # 3. Direct detailed request to diagnose exact provider error
-    try:
-        primary_url = f"https://router.huggingface.co/nscale/v1/images/generations"
-        response = requests.post(
-            primary_url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": model_name,
-                "prompt": clean_prompt,
-                "size": "1024x1024",
-                "response_format": "b64_json",
-            },
-            timeout=30,
-        )
-        response.raise_for_status()
-    except requests.exceptions.ConnectionError as exc:
-        raise ImageGenerationError(
-            "Could not connect to Hugging Face Inference. Check this computer's internet connection."
-        ) from exc
-    except requests.exceptions.Timeout as exc:
-        raise ImageGenerationError(
-            "Hugging Face image generation timed out. Try again in a moment.",
-            status_code=504,
-        ) from exc
-    except requests.exceptions.HTTPError as exc:
-        status = exc.response.status_code if exc.response is not None else 502
-        error_body = {}
-        if exc.response is not None:
-            try:
-                error_body = exc.response.json()
-            except ValueError:
-                error_body = {}
-        provider_error = str(error_body.get("error", "")).lower()
-
-        if status == 401:
-            message = "Hugging Face rejected HF_TOKEN. Check that your token is valid and has Inference Providers permissions."
-        elif status == 402 or "credit" in provider_error or "billing" in provider_error:
-            message = "Hugging Face or its inference provider needs available credits. Check your Hugging Face Inference Providers billing or switch to a free model."
-        elif status == 403:
-            message = "Hugging Face denied access to model. Check that your token has access to " + model_name
-        elif status == 429:
-            message = "Hugging Face rate limit reached. Please wait a minute and try again."
-        elif status == 503:
-            message = "Hugging Face model is currently loading or temporarily unavailable. Please retry in a moment."
-        else:
-            message = f"Hugging Face rejected the request (HTTP {status}): {provider_error or exc}"
-        raise ImageGenerationError(message, status_code=status) from exc
-    except Exception as exc:
-        raise ImageGenerationError(last_error_message or f"Image generation failed: {exc}", status_code=last_status) from exc
-
+    if last_error is not None:
+        raise last_error
     raise ImageGenerationError("No image was returned by Hugging Face providers.", status_code=502)

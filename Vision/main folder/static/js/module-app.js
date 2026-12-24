@@ -14,6 +14,9 @@
   let earthCleanup = [];
   let documentText = "";
   let editingMemoryId = "";
+  let memoryScopeFilter = "";
+  let memorySearchFilter = "";
+  let memoryActiveOnly = false;
   let activeSession = "";
   let provider = "groq";
   let searchEnabled = true;
@@ -21,6 +24,7 @@
   let liveScreenStream = null;
   let desktopScreenCaptureEnabled = false;
   let liveScreenCleanup = null;
+  let gesturePollTimer = null;
   const moduleContent = () => document.getElementById("module-content");
 
   function escapeHtml(value) {
@@ -109,14 +113,25 @@
 
     memories.forEach(entry => {
       const card = document.createElement("article");
-      card.className = "memory-entry";
+      const isActive = entry.active !== false;
+      card.className = `memory-entry${isActive ? "" : " is-paused"}`;
       const title = document.createElement("strong");
       title.textContent = entry.title || "Saved memory";
+      const scopeBadge = document.createElement("span");
+      scopeBadge.className = "memory-scope-badge";
+      scopeBadge.textContent = `${entry.scope || "USER_LONG_TERM"}${isActive ? "" : " · PAUSED"}`;
+      title.appendChild(scopeBadge);
       const paragraph = document.createElement("p");
       paragraph.textContent = entry.content || "";
       const actions = document.createElement("div");
       actions.className = "module-row";
       actions.style.marginTop = "10px";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "module-button secondary";
+      toggle.dataset.memoryToggle = entry.id;
+      toggle.dataset.memoryActive = String(isActive);
+      toggle.textContent = isActive ? "Pause" : "Activate";
       const edit = document.createElement("button");
       edit.type = "button";
       edit.dataset.memoryEdit = entry.id;
@@ -126,7 +141,7 @@
       remove.className = "module-button secondary";
       remove.dataset.memoryDelete = entry.id;
       remove.textContent = "Delete";
-      actions.append(edit, remove);
+      actions.append(toggle, edit, remove);
       card.append(title, paragraph, actions);
       list.appendChild(card);
     });
@@ -146,7 +161,11 @@
     if (!saved) return;
     saved.textContent = "Loading saved memory…";
     try {
-      const data = await jsonRequest(`/api/memory?session_id=${encodeURIComponent(activeSession)}`);
+      const params = new URLSearchParams({ session_id: activeSession });
+      if (memoryScopeFilter) params.set("scope", memoryScopeFilter);
+      if (memorySearchFilter) params.set("q", memorySearchFilter);
+      if (memoryActiveOnly) params.set("active_only", "true");
+      const data = await jsonRequest(`/api/memory?${params.toString()}`);
       renderMemory(data);
     } catch (error) {
       saved.textContent = error.message;
@@ -285,6 +304,7 @@
           model: provider
         })
       });
+      if (data.error) throw new Error(data.error);
       const result = appendModuleReply(data.reply, data.image);
       if (data.job_id && data.status_url && result) {
         setStatus(data.reply || "Video generation queued.");
@@ -698,20 +718,19 @@
   async function startLiveActivitySession() {
     const renderId = moduleRenderId;
     const startButton = moduleContent()?.querySelector("[data-live-start]");
+    const badge = moduleContent()?.querySelector("[data-live-voice-state]");
     if (startButton) startButton.disabled = true;
+    if (badge) badge.textContent = "Starting…";
 
-    const screenTask = startScreenSharing();
     const voiceTask = window.VisionVoice?.startLive
       ? window.VisionVoice.startLive()
       : Promise.reject(new Error("The Live microphone is not available."));
-    const [screenResult, voiceResult] = await Promise.allSettled([
-      screenTask,
-      voiceTask
-    ]);
+    const [voiceResult] = await Promise.allSettled([voiceTask]);
 
     if (renderId !== moduleRenderId) return false;
     if (startButton) startButton.disabled = false;
     if (voiceResult.status === "rejected" || voiceResult.value === false) {
+      if (badge) badge.textContent = "Error";
       setStatus(
         voiceResult.status === "rejected"
           ? voiceResult.reason?.message || "The microphone could not start."
@@ -721,24 +740,17 @@
       return false;
     }
 
-    if (screenResult.status === "fulfilled" && screenResult.value) {
-      setStatus(
-        "Live is on. Ask about the screen or speak normally; one still frame is sent only for screen questions.",
-        "success"
-      );
-    } else {
-      setStatus(
-        "Microphone is on. Screen sharing was not started; use Start screen sharing or upload a screenshot for visual questions.",
-        "error"
-      );
-    }
+    if (badge) badge.textContent = "Listening";
+    setStatus("Voice Assistant is active. Speak in Hindi, English, or Hinglish.", "success");
     return true;
   }
 
   function stopLiveActivitySession() {
     window.VisionVoice?.stopLive?.();
     stopScreenSharing(false);
-    setStatus("Live microphone and screen sharing stopped.");
+    const badge = moduleContent()?.querySelector("[data-live-voice-state]");
+    if (badge) badge.textContent = "Stopped";
+    setStatus("Voice Assistant stopped.");
   }
 
   async function analyzeUploadedScreenshot(form) {
@@ -767,6 +779,7 @@
     const form = moduleContent().querySelector("[data-memory-form]");
     form.elements.title.value = entry.title || "";
     form.elements.content.value = entry.content || "";
+    if (form.elements.scope) form.elements.scope.value = entry.scope || "USER_LONG_TERM";
     editingMemoryId = entry.id;
     form.querySelector('[type="submit"]').textContent = "Save changes";
     form.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -776,7 +789,8 @@
   async function submitMemory(form) {
     const entry = {
       title: form.elements.title.value.trim(),
-      content: form.elements.content.value.trim()
+      content: form.elements.content.value.trim(),
+      scope: form.elements.scope ? form.elements.scope.value : "USER_LONG_TERM"
     };
     const editingId = editingMemoryId;
     try {
@@ -795,6 +809,116 @@
       await loadMemory();
     } catch (error) {
       setStatus(error.message, "error");
+    }
+  }
+
+  async function toggleMemoryActive(id, currentlyActive) {
+    try {
+      await jsonRequest(`/api/memory?session_id=${encodeURIComponent(activeSession)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, active: !currentlyActive })
+      });
+      setStatus(!currentlyActive ? "Memory activated." : "Memory paused.", "success");
+      await loadMemory();
+    } catch (error) {
+      setStatus(error.message, "error");
+    }
+  }
+
+  async function runSandboxCheck(kind, input) {
+    const out = moduleContent().querySelector("[data-sandbox-output]");
+    if (!out) return;
+    out.textContent = "Running sandbox check…";
+    try {
+      const payload = kind === "math"
+        ? { expression: input }
+        : kind === "json"
+          ? { json: input }
+          : { source: input };
+      const data = await jsonRequest(`/api/sandbox/${kind}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      out.textContent = `${data.output} (${data.duration_ms} ms)`;
+    } catch (error) {
+      out.textContent = `Blocked / Error: ${error.message}`;
+    }
+  }
+
+  async function generateStudioDocument(format) {
+    const content = moduleContent();
+    const promptEl = content.querySelector("[data-doc-gen-prompt]");
+    const outBox = content.querySelector("[data-doc-gen-result]");
+    const prompt = (promptEl?.value || "").trim();
+    if (!prompt) {
+      setStatus("Enter a topic or instructions to generate a document.", "error");
+      return;
+    }
+    setStatus(`Generating ${format.toUpperCase()} document…`);
+    if (outBox) outBox.textContent = `Creating ${format.toUpperCase()}…`;
+    try {
+      const data = await jsonRequest("/api/documents/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format, prompt, model: provider })
+      });
+      if (outBox) {
+        outBox.innerHTML = "";
+        const info = document.createElement("div");
+        info.textContent = `Generated: ${data.filename}`;
+        const dl = document.createElement("a");
+        dl.href = data.download_url;
+        dl.download = data.filename;
+        dl.className = "module-button";
+        dl.style.cssText = "display:inline-block;margin-top:8px";
+        dl.textContent = `Download ${data.format.toUpperCase()}`;
+        outBox.append(info, dl);
+      }
+      setStatus(`${format.toUpperCase()} generated and verified.`, "success");
+    } catch (error) {
+      if (outBox) outBox.textContent = error.message;
+      setStatus(error.message, "error");
+    }
+  }
+
+  async function loadProviderHealth() {
+    const box = moduleContent().querySelector("[data-provider-health]");
+    if (!box) return;
+    try {
+      const data = await jsonRequest("/api/providers/health");
+      const providers = data.providers || {};
+      box.innerHTML = Object.entries(providers).map(([name, info]) => {
+        const badge = !info.configured ? "NOT CONFIGURED" : info.in_cooldown ? "COOLDOWN" : info.healthy ? "READY" : "DEGRADED";
+        return `<div class="benchmark-case ${info.healthy ? "pass" : "fail"}"><div><strong>${escapeHtml(name.toUpperCase())}</strong><div style="opacity:.8">${escapeHtml(info.last_error || (info.configured ? "Configured" : "Set API key in .env.local"))}</div></div><span>${badge}</span></div>`;
+      }).join("");
+    } catch (err) {
+      box.textContent = err.message;
+    }
+  }
+
+  async function runBenchmarkSuite() {
+    const box = moduleContent().querySelector("[data-benchmark-results]");
+    if (!box) return;
+    box.textContent = "Running self-diagnostic suite…";
+    try {
+      const data = await jsonRequest("/api/diagnostics/benchmark", { method: "POST" });
+      const casesHtml = (data.cases || []).map(c => `
+        <div class="benchmark-case ${c.passed ? "pass" : "fail"}">
+          <div>
+            <strong>${c.passed ? "PASS" : "FAIL"} · ${escapeHtml(c.name)}</strong>
+            <div style="opacity:.8">${escapeHtml(c.category)} — ${escapeHtml(c.detail)}</div>
+          </div>
+          <span>${c.latency_ms} ms</span>
+        </div>
+      `).join("");
+      box.innerHTML = `
+        <div style="margin-bottom:6px"><strong>${data.passed_cases}/${data.total_cases} passed (${data.accuracy_percent}%)</strong> · ${data.total_latency_ms} ms total</div>
+        ${casesHtml}
+      `;
+    } catch (error) {
+      box.textContent = error.message;
     }
   }
 
@@ -870,11 +994,26 @@
     target.className = `module-page module-${route}`;
 
     if (route === "memory") {
-      target.innerHTML = `${heading("Memory", "Review real saved preferences and learning notes. Add, edit, export, or delete memories stored for this chat session.", "PERSONAL CONTEXT")}
+      target.innerHTML = `${heading("Memory", "Review real saved preferences and learning notes. Add, scope, pause, edit, export, or delete memories stored for this chat session.", "PERSONAL CONTEXT")}
         <div class="module-grid">
-          <section class="module-card"><h2>Save a memory</h2><form class="module-form" data-memory-form><label>Title<input name="title" maxlength="160" required placeholder="e.g. Preferred response language"></label><label>Memory<textarea name="content" maxlength="10000" required placeholder="Enter a useful fact or preference"></textarea></label><button type="submit">Save memory</button></form></section>
-          <section class="module-card"><div class="module-row" style="justify-content:space-between"><h2>Saved context</h2><button class="module-button secondary" type="button" data-memory-export disabled>Export JSON</button></div><div class="memory-saved"></div><div class="memory-list"></div><div class="module-empty-state memory-empty" hidden><strong>No saved memories yet</strong><span>Vision will not invent saved context. Add a memory here or use Memory ON during chats to let it learn supported details.</span></div></section>
+          <section class="module-card"><h2>Save a memory</h2><form class="module-form" data-memory-form><label>Title<input name="title" maxlength="160" required placeholder="e.g. Preferred response language"></label><label>Scope<select name="scope"><option value="USER_LONG_TERM">USER_LONG_TERM</option><option value="PROJECT">PROJECT</option><option value="KNOWLEDGE_SOURCE">KNOWLEDGE_SOURCE</option><option value="CONVERSATION_TEMP">CONVERSATION_TEMP</option></select></label><label>Memory<textarea name="content" maxlength="10000" required placeholder="Enter a useful fact or preference"></textarea></label><button type="submit">Save memory</button></form></section>
+          <section class="module-card"><div class="module-row" style="justify-content:space-between"><h2>Saved context</h2><button class="module-button secondary" type="button" data-memory-export disabled>Export JSON</button></div><div class="memory-filter-bar"><select data-memory-scope-filter aria-label="Filter by scope"><option value="">All Scopes</option><option value="USER_LONG_TERM">USER_LONG_TERM</option><option value="PROJECT">PROJECT</option><option value="KNOWLEDGE_SOURCE">KNOWLEDGE_SOURCE</option><option value="CONVERSATION_TEMP">CONVERSATION_TEMP</option></select><input type="search" data-memory-search placeholder="Search memories…" aria-label="Search memories" style="max-width:190px"><label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" data-memory-active-only> Active only</label></div><div class="memory-saved"></div><div class="memory-list"></div><div class="module-empty-state memory-empty" hidden><strong>No saved memories yet</strong><span>Vision will not invent saved context. Add a memory here or use Memory ON during chats to let it learn supported details.</span></div></section>
         </div><p class="module-status" role="status"></p>`;
+      target.querySelector("[data-memory-scope-filter]").value = memoryScopeFilter;
+      target.querySelector("[data-memory-search]").value = memorySearchFilter;
+      target.querySelector("[data-memory-active-only]").checked = memoryActiveOnly;
+      target.querySelector("[data-memory-scope-filter]").addEventListener("change", event => {
+        memoryScopeFilter = event.target.value;
+        loadMemory();
+      });
+      target.querySelector("[data-memory-search]").addEventListener("input", event => {
+        memorySearchFilter = event.target.value.trim();
+        loadMemory();
+      });
+      target.querySelector("[data-memory-active-only]").addEventListener("change", event => {
+        memoryActiveOnly = event.target.checked;
+        loadMemory();
+      });
       loadMemory();
     } else if (route === "search") {
       target.innerHTML = `${heading("Search", "Search the web through the configured search service and inspect the returned source links.", "WEB KNOWLEDGE")}
@@ -887,9 +1026,37 @@
         <section class="module-card"><h2>Generate a video</h2><p>Queue a video job and follow its real generation status.</p><form class="module-form" data-media-form><input type="hidden" name="kind" value="video"><label>Video topic<textarea name="prompt" required placeholder="Describe the video to create"></textarea></label><button type="submit">Generate video</button></form></section></div>
         <section class="module-card" style="margin-top:14px"><h2>Generation result</h2><p class="module-status" role="status"></p><div class="media-result"></div></section>`;
     } else if (route === "documents") {
-      target.innerHTML = `${heading("PDF & Docs", "Upload a text-based PDF, DOCX, TXT, or Markdown document. Extraction happens locally; scanned PDFs are reported clearly because OCR is not configured.", "DOCUMENT WORKSPACE")}
-        <section class="module-card"><form class="module-form" data-document-form><label>Choose document<input type="file" name="file" accept=".pdf,.docx,.txt,.md,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label><div class="module-row"><button type="button" data-document-extract>Extract and preview</button><button type="button" data-document-summarize>Create summary PDF</button></div></form><p class="module-status" role="status"></p><strong class="document-name"></strong><pre class="document-preview"></pre><a class="document-download module-button" hidden>Download summary PDF</a><button type="button" class="module-button secondary" data-save-pdf hidden>Save PDF as…</button></section>
-        <section class="module-card" style="margin-top:14px"><h2>Ask this document</h2><form class="module-form" data-document-ask><label>Question<textarea name="question" maxlength="2000" required placeholder="Ask a question based only on the extracted document"></textarea></label><button type="submit">Ask Vision</button></form><div class="document-answer" style="margin-top:12px;color:#c5d9ee;white-space:pre-wrap"></div></section>`;
+      target.innerHTML = `${heading("Document Studio", "Generate Hindi/English PDF and Word (.docx) files, or upload PDF/DOCX documents for extraction, summaries, and Q&A.", "PDF & DOCX STUDIO")}
+        <div class="module-grid">
+          <section class="module-card">
+            <h2>Generate Document</h2>
+            <form class="module-form" data-doc-gen-form>
+              <label>Topic or instructions (Hindi, English, or mixed)<textarea data-doc-gen-prompt rows="3" placeholder="e.g. Artificial Intelligence par Hindi aur English mein professional report banao"></textarea></label>
+              <div class="module-row">
+                <button type="button" data-doc-gen="pdf">Generate PDF</button>
+                <button type="button" class="module-button secondary" data-doc-gen="docx">Generate DOCX</button>
+              </div>
+            </form>
+            <div data-doc-gen-result style="margin-top:12px"></div>
+          </section>
+          <section class="module-card">
+            <h2>Upload &amp; Analyse Document</h2>
+            <form class="module-form" data-document-form><label>Choose PDF or DOCX<input type="file" name="file" accept=".pdf,.docx,.txt,.md,application/pdf,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required></label><div class="module-row"><button type="button" data-document-extract>Upload &amp; Extract</button><button type="button" class="module-button secondary" data-document-summarize>Create Summary PDF</button></div></form>
+            <p class="module-status" role="status"></p><strong class="document-name"></strong><pre class="document-preview"></pre><a class="document-download module-button" hidden>Download summary PDF</a><button type="button" class="module-button secondary" data-save-pdf hidden>Save PDF as…</button>
+          </section>
+        </div>
+        <section class="module-card" style="margin-top:14px">
+          <h2>Ask or Analyse Uploaded Document</h2>
+          <form class="module-form" data-document-ask>
+            <label>Question<textarea name="question" maxlength="2000" required placeholder="Ask a question, request a chapter summary, or extract key Q&amp;As"></textarea></label>
+            <div class="module-row">
+              <button type="submit">Ask Vision</button>
+              <button type="button" class="module-button secondary" data-doc-quick="Summarize this document clearly with page references and key takeaways.">Summarize</button>
+              <button type="button" class="module-button secondary" data-doc-quick="Extract the most important questions and answers from this document with page references.">Important Q&amp;As</button>
+            </div>
+          </form>
+          <div class="document-answer" style="margin-top:12px;color:#c5d9ee;white-space:pre-wrap"></div>
+        </section>`;
     } else if (route === "voice") {
       target.innerHTML = `${heading("Voice", "Use your browser microphone for voice input. Hosted recordings are sent to Groq for transcription; the Windows desktop app uses local Whisper. Browser speech is the hosted playback fallback.", "VOICE INTERFACE")}
         <section class="module-card" style="text-align:center"><div class="earth-interaction holographic-earth" data-listen-toggle="true">
@@ -902,35 +1069,270 @@
       if (window.HolographicEarth) earthCleanup.push(window.HolographicEarth.mount(earth));
       loadVoiceSettings();
     } else if (route === "live") {
-      target.innerHTML = `${heading("Live Activity", "Start Live to speak continuously. Approve microphone access and choose a screen when your browser asks; one still frame is sent only when you ask a screen-related question.", "SCREEN-AWARE LIVE")}
-        <section class="module-card"><span class="live-demo-badge">MIC + SCREEN · USER-CONTROLLED</span><h2 style="margin-top:14px">Talk to Vision about your screen</h2><p>On desktop, opening Live from the navigation requests microphone and screen permission. On supported browsers, choose the screen or window in the browser dialog. The Windows desktop app captures a still image only for a screen-related question; it never streams video in the background. Screen understanding uses your server's OpenAI key.</p>
-        <div class="module-row"><button class="module-button" type="button" data-live-start>Start Live (mic + screen)</button><button class="module-button secondary" type="button" data-live-stop-session>Stop Live</button><button class="module-button secondary" type="button" data-live-share>Start screen sharing</button><button class="module-button secondary" type="button" data-live-stop disabled>Stop screen</button><button class="module-button secondary" type="button" data-live-analyze disabled>Analyze current screen</button></div>
-        <video class="live-screen-preview" data-live-preview autoplay muted playsinline hidden aria-label="Screen sharing preview"></video>
-        <form class="module-form live-screenshot-form" data-live-screenshot-form><label>Or upload a screenshot for analysis<input type="file" name="screenshot" accept="image/png,image/jpeg,image/webp" required></label><button type="submit">Analyze screenshot</button></form>
-        <p class="module-status" role="status">Live is off. Choose Start Live or open Live from the navigation to request microphone and screen permission.</p><div class="live-screen-result" role="status"></div><div class="live-voice-transcript" role="log" aria-live="polite"></div>
-        <div class="module-row" style="margin-top:18px"><button class="module-button secondary" type="button" data-live-project>Show my project structure</button></div><div class="live-project-result"></div></section>`;
+      target.innerHTML = `${heading("Live Mode", "Choose Voice AI Assistant for continuous Hindi/English/Hinglish voice interaction, or Hand Gesture Cursor Control to move the cursor with your hand.", "TWO-MODE LIVE SYSTEM")}
+        <div class="live-mode-tabs" role="tablist" aria-label="Live Modes">
+          <button type="button" class="live-mode-tab active" role="tab" aria-selected="true" data-live-tab="voice">🎙 Mode 1: Voice AI Assistant</button>
+          <button type="button" class="live-mode-tab" role="tab" aria-selected="false" data-live-tab="gesture">✋ Mode 2: Hand Gesture Cursor Control</button>
+        </div>
+
+        <section class="module-card" data-live-panel="voice">
+          <div class="module-row" style="justify-content:space-between;align-items:center">
+            <h2 style="margin:0">Voice AI Assistant</h2>
+            <span class="live-state-pill" data-live-voice-state>Idle</span>
+          </div>
+          <p style="margin-top:8px">Speak in Hindi, English, or Hinglish. Vision listens continuously, transcribes live, executes verified commands, and speaks naturally. You can interrupt or stop anytime.</p>
+          <div class="module-row">
+            <button class="module-button" type="button" data-live-start>Start Voice Assistant</button>
+            <button class="module-button secondary" type="button" data-live-pause>Pause / Resume</button>
+            <button class="module-button secondary" type="button" data-live-interrupt>Interrupt Speech</button>
+            <button class="module-button secondary" type="button" data-live-stop-session>Stop</button>
+            <button class="module-button secondary" type="button" data-live-stop-automation>Emergency Stop</button>
+          </div>
+          <form class="module-form" data-live-command-form style="margin-top:12px"><label>Follow-up / typed Live command<div class="module-row"><input name="command" maxlength="2000" placeholder="e.g. Chrome kholo aur GitHub open karo" style="flex:1"><button type="submit">Run Command</button></div></label></form>
+          <p class="module-status" role="status">Voice Assistant is idle. Click Start Voice Assistant to grant microphone permission.</p>
+          <div class="live-screen-result" role="status"></div>
+          <div class="live-voice-transcript" role="log" aria-live="polite"></div>
+        </section>
+
+        <section class="module-card" data-live-panel="gesture" hidden>
+          <div class="module-row" style="justify-content:space-between;align-items:center">
+            <h2 style="margin:0">Hand Gesture Cursor Control</h2>
+            <span class="live-state-pill" data-gesture-badge>Inactive</span>
+          </div>
+          <p style="margin-top:8px">Control your cursor smoothly using local MediaPipe hand tracking (cursor positioning only, zero stored footage). Press <strong>Esc</strong> anytime for emergency stop.</p>
+          <div class="module-row">
+            <button class="module-button" type="button" data-gesture-start>Start Tracking</button>
+            <button class="module-button secondary" type="button" data-gesture-stop disabled>Stop Tracking</button>
+            <button class="module-button secondary" type="button" data-gesture-calibrate disabled>Calibrate Area</button>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" data-gesture-commands-toggle checked> Full Gesture Commands</label>
+          </div>
+          <div class="module-grid" style="margin-top:12px">
+            <label>Sensitivity <output data-gesture-sens-out>1.35</output><input type="range" min="0.6" max="2.5" step="0.05" value="1.35" data-gesture-sens></label>
+            <label>Smoothing <output data-gesture-smooth-out>0.35</output><input type="range" min="0.1" max="0.85" step="0.05" value="0.35" data-gesture-smooth></label>
+          </div>
+          <div class="gesture-telemetry">
+            <span class="inspector-chip" data-gesture-hand>Hand: Not detected</span>
+            <span class="inspector-chip" data-gesture-recognized>Gesture: NONE (0%)</span>
+            <span class="inspector-chip" data-gesture-command>Command: none</span>
+            <span class="inspector-chip" data-gesture-exec>Status: Idle</span>
+            <span class="inspector-chip" data-gesture-cursor>Cursor: 0, 0</span>
+            <span class="inspector-chip" data-gesture-fps>FPS: 0 · 0 ms</span>
+          </div>
+          <div class="gesture-preview-box">
+            <img data-gesture-feed alt="Hand gesture tracking camera preview" hidden>
+            <span data-gesture-placeholder style="opacity:.75">Camera is off. Click Start Tracking to open webcam locally.</span>
+          </div>
+          <details style="margin-top:12px">
+            <summary style="cursor:pointer;color:#7ee3ff;font-size:13px">Customize Gesture-to-Command Mapping</summary>
+            <div data-gesture-mapping-list style="margin-top:8px;display:grid;gap:6px"></div>
+          </details>
+        </section>`;
+
+      const stopGestureTracking = async () => {
+        if (gesturePollTimer) {
+          clearInterval(gesturePollTimer);
+          gesturePollTimer = null;
+        }
+        const feed = target.querySelector("[data-gesture-feed]");
+        const placeholder = target.querySelector("[data-gesture-placeholder]");
+        if (feed) {
+          feed.removeAttribute("src");
+          feed.hidden = true;
+        }
+        if (placeholder) placeholder.hidden = false;
+        try { await fetch("/live/gesture/stop", { method: "POST" }); } catch {}
+      };
+
+      const refreshGestureStatus = async () => {
+        try {
+          const st = await jsonRequest("/live/gesture/status");
+          const badge = target.querySelector("[data-gesture-badge]");
+          const handEl = target.querySelector("[data-gesture-hand]");
+          const recEl = target.querySelector("[data-gesture-recognized]");
+          const cmdEl = target.querySelector("[data-gesture-command]");
+          const execEl = target.querySelector("[data-gesture-exec]");
+          const curEl = target.querySelector("[data-gesture-cursor]");
+          const fpsEl = target.querySelector("[data-gesture-fps]");
+          const startBtn = target.querySelector("[data-gesture-start]");
+          const stopBtn = target.querySelector("[data-gesture-stop]");
+          const calBtn = target.querySelector("[data-gesture-calibrate]");
+          if (badge) badge.textContent = !st.active ? "Inactive" : st.paused ? "Paused (Open Palm to Resume)" : "Tracking Active";
+          if (handEl) handEl.textContent = st.hand_detected ? `Hand: ${st.handedness || "Detected"}` : "Hand: Tracking Lost";
+          if (recEl) recEl.textContent = `Gesture: ${st.recognized_gesture || "NONE"} (${Math.round((st.confidence || 0) * 100)}%)`;
+          if (cmdEl) cmdEl.textContent = `Command: ${st.assigned_command || "none"}`;
+          if (execEl) execEl.textContent = `Status: ${st.execution_status || "Idle"}`;
+          if (curEl) curEl.textContent = `Cursor: ${st.cursor_x}, ${st.cursor_y}`;
+          if (fpsEl) fpsEl.textContent = `FPS: ${st.fps} · ${st.latency_ms || 0} ms`;
+          if (startBtn) startBtn.disabled = Boolean(st.active);
+          if (stopBtn) stopBtn.disabled = !st.active;
+          if (calBtn) calBtn.disabled = !st.active;
+          const mapBox = target.querySelector("[data-gesture-mapping-list]");
+          if (mapBox && !mapBox.dataset.loaded && st.mapping) {
+            mapBox.dataset.loaded = "true";
+            const cmds = ["activate", "pause", "confirm", "cancel", "cursor_move", "scroll", "click", "double_click", "previous", "next", "none"];
+            mapBox.innerHTML = Object.entries(st.mapping).map(([g, c]) => `
+              <div class="module-row" style="justify-content:space-between">
+                <span><strong>${escapeHtml(g)}</strong></span>
+                <select data-map-gesture="${escapeHtml(g)}" style="max-width:170px">
+                  ${cmds.map(opt => `<option value="${opt}"${opt === c ? " selected" : ""}>${opt}</option>`).join("")}
+                </select>
+              </div>
+            `).join("");
+            mapBox.querySelectorAll("[data-map-gesture]").forEach(sel => {
+              sel.addEventListener("change", () => {
+                jsonRequest("/live/gesture/mapping", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ [sel.dataset.mapGesture]: sel.value })
+                }).then(() => setStatus("Gesture mapping updated.", "success"))
+                  .catch(err => setStatus(err.message, "error"));
+              });
+            });
+          }
+        } catch {}
+      };
+
+      const onGestureEscape = event => {
+        if (event.key === "Escape") {
+          stopGestureTracking().then(refreshGestureStatus);
+        }
+      };
+      window.addEventListener("keydown", onGestureEscape);
+
+      target.querySelectorAll("[data-live-tab]").forEach(tab => {
+        tab.addEventListener("click", () => {
+          const chosen = tab.dataset.liveTab;
+          target.querySelectorAll("[data-live-tab]").forEach(t => {
+            const active = t.dataset.liveTab === chosen;
+            t.classList.toggle("active", active);
+            t.setAttribute("aria-selected", String(active));
+          });
+          target.querySelectorAll("[data-live-panel]").forEach(panel => {
+            panel.hidden = panel.dataset.livePanel !== chosen;
+          });
+          if (chosen !== "gesture") {
+            stopGestureTracking().then(refreshGestureStatus);
+          } else {
+            refreshGestureStatus();
+          }
+        });
+      });
+
+      const sensInput = target.querySelector("[data-gesture-sens]");
+      const smoothInput = target.querySelector("[data-gesture-smooth]");
+      const cmdToggle = target.querySelector("[data-gesture-commands-toggle]");
+      const pushGestureSettings = () => {
+        if (sensInput) target.querySelector("[data-gesture-sens-out]").textContent = sensInput.value;
+        if (smoothInput) target.querySelector("[data-gesture-smooth-out]").textContent = smoothInput.value;
+        jsonRequest("/live/gesture/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sensitivity: sensInput ? Number(sensInput.value) : 1.35,
+            smoothing: smoothInput ? Number(smoothInput.value) : 0.35,
+            gestures_enabled: cmdToggle ? cmdToggle.checked : true
+          })
+        }).catch(() => {});
+      };
+      sensInput?.addEventListener("input", pushGestureSettings);
+      smoothInput?.addEventListener("input", pushGestureSettings);
+      cmdToggle?.addEventListener("change", pushGestureSettings);
+
+      target.querySelector("[data-gesture-start]")?.addEventListener("click", async () => {
+        const badge = target.querySelector("[data-gesture-badge]");
+        const feed = target.querySelector("[data-gesture-feed]");
+        const placeholder = target.querySelector("[data-gesture-placeholder]");
+        if (badge) badge.textContent = "Starting Camera…";
+        try {
+          await jsonRequest("/live/gesture/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sensitivity: sensInput ? Number(sensInput.value) : 1.35,
+              smoothing: smoothInput ? Number(smoothInput.value) : 0.35,
+              gestures_enabled: cmdToggle ? cmdToggle.checked : true
+            })
+          });
+          if (feed) {
+            feed.src = `/live/gesture/feed?t=${Date.now()}`;
+            feed.hidden = false;
+          }
+          if (placeholder) placeholder.hidden = true;
+          if (!gesturePollTimer) gesturePollTimer = setInterval(refreshGestureStatus, 500);
+          refreshGestureStatus();
+        } catch (err) {
+          if (badge) badge.textContent = "Error";
+          setStatus(err.message, "error");
+        }
+      });
+
+      target.querySelector("[data-gesture-stop]")?.addEventListener("click", () => {
+        stopGestureTracking().then(refreshGestureStatus);
+      });
+      target.querySelector("[data-gesture-calibrate]")?.addEventListener("click", () => {
+        jsonRequest("/live/gesture/calibrate", { method: "POST" })
+          .then(() => { setStatus("Hand gesture area calibrated.", "success"); refreshGestureStatus(); })
+          .catch(err => setStatus(err.message, "error"));
+      });
+
+      let voicePaused = false;
+      target.querySelector("[data-live-pause]")?.addEventListener("click", () => {
+        voicePaused = !voicePaused;
+        const badge = target.querySelector("[data-live-voice-state]");
+        if (voicePaused) {
+          window.VisionVoice?.stopLive?.();
+          if (badge) badge.textContent = "Paused";
+          setStatus("Voice Assistant paused.");
+        } else {
+          window.VisionVoice?.startLive?.();
+          if (badge) badge.textContent = "Listening";
+          setStatus("Voice Assistant resumed.", "success");
+        }
+      });
+      target.querySelector("[data-live-interrupt]")?.addEventListener("click", () => {
+        window.VisionVoice?.stopAudio?.();
+        const badge = target.querySelector("[data-live-voice-state]");
+        if (badge) badge.textContent = "Listening";
+      });
+
       liveScreenCleanup = () => {
+        window.removeEventListener("keydown", onGestureEscape);
         window.VisionVoice?.stopLive?.();
         stopScreenSharing(false);
+        stopGestureTracking();
       };
-      if (
-        !navigator.mediaDevices?.getDisplayMedia
-        && (
-          typeof window.pywebview?.api?.capture_screen !== "function"
-          || typeof window.pywebview?.api?.set_screen_capture_enabled !== "function"
-        )
-      ) {
-        target.querySelector("[data-live-share]").disabled = true;
-        setStatus("This browser does not support screen capture. Voice still works; upload a screenshot for visual questions.", "error");
-      }
-      if (navigator.userActivation?.isActive) {
-        startLiveActivitySession();
-      }
     } else if (route === "settings") {
-      target.innerHTML = `${heading("Settings", "Manage the current voice, search, memory, and AI provider preferences. Secret API keys remain on the server and are not displayed here.", "PREFERENCES")}
-        <section class="module-card settings-module"><div class="settings-placeholder"></div></section>`;
+      target.innerHTML = `${heading("Settings", "Manage the current voice, search, memory, agent orchestration, and AI provider preferences. Secret API keys remain on the server and are not displayed here.", "PREFERENCES")}
+        <section class="module-card settings-module"><div class="settings-placeholder"></div></section>
+        <div class="module-grid" style="margin-top:14px">
+          <section class="module-card">
+            <h2>Safe Deterministic Tool Sandbox</h2>
+            <p>Verify arithmetic expressions, strict JSON payloads, and code snippets without unsafe eval.</p>
+            <div class="module-form">
+              <label>Input<textarea data-sandbox-input rows="3">(2 + 3) * sqrt(144) - 8 / 2</textarea></label>
+              <div class="module-row">
+                <button type="button" data-sandbox-run="math">Evaluate Math</button>
+                <button type="button" class="module-button secondary" data-sandbox-run="json">Validate JSON</button>
+                <button type="button" class="module-button secondary" data-sandbox-run="code">Analyze Code</button>
+              </div>
+              <div class="sandbox-output" data-sandbox-output>Ready.</div>
+            </div>
+          </section>
+          <section class="module-card">
+            <h2>Self-Diagnostic Benchmark Runner</h2>
+            <p>Run deterministic checks across agent routing, sandbox safety, JSON validation, and long-context RAG retrieval.</p>
+            <button type="button" data-run-benchmark>Run Core Diagnostics</button>
+            <div data-benchmark-results style="margin-top:10px"></div>
+          </section>
+          <section class="module-card">
+            <h2>Free-Tier AI Provider Health</h2>
+            <p>Live status of Groq (primary) and Google Gemini (fallback &amp; vision).</p>
+            <div data-provider-health>Loading provider status…</div>
+          </section>
+        </div>`;
       target.querySelector(".settings-placeholder").replaceWith(settingsPanel);
       settingsPanel.classList.add("open");
+      loadProviderHealth();
     } else if (route === "house-price") {
       target.innerHTML = `${heading("House Price", "Run a prediction using the existing local machine-learning model.", "LOCAL MODEL")}
         <section class="module-card"><form class="module-form" data-house-form><label>Area (square feet)<input name="size" type="number" min="1" step="1" required placeholder="1500"></label><label>Bedrooms<input name="bedrooms" type="number" min="1" step="1" required placeholder="3"></label><label>Bathrooms<input name="bathrooms" type="number" min="1" step="0.5" required placeholder="2"></label><button type="submit">Predict price</button></form><p class="module-status" role="status"></p><div class="house-price-result"></div></section>`;
@@ -955,6 +1357,22 @@
       } else if (form.matches("[data-search-form]")) {
         event.preventDefault();
         runSearch(form);
+      } else if (form.matches("[data-live-command-form]")) {
+        event.preventDefault();
+        const cmdInput = form.elements.command;
+        const text = (cmdInput?.value || "").trim();
+        if (!text) return;
+        setStatus("Running Live command…");
+        jsonRequest("/live/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, session_id: activeSession, model: provider })
+        }).then(data => {
+          const out = root.querySelector(".live-screen-result");
+          if (out) out.textContent = data.reply || "Done.";
+          setStatus(data.requires_confirmation ? "Confirmation required." : "Live command finished.", "success");
+          if (cmdInput) cmdInput.value = "";
+        }).catch(err => setStatus(err.message, "error"));
       } else if (form.matches("[data-media-form]")) {
         event.preventDefault();
         submitMedia(form);
@@ -975,10 +1393,35 @@
       if (button.hasAttribute("data-memory-export")) exportMemory();
       if (button.hasAttribute("data-live-start")) startLiveActivitySession();
       if (button.hasAttribute("data-live-stop-session")) stopLiveActivitySession();
+      if (button.hasAttribute("data-live-stop-automation")) {
+        jsonRequest("/live/stop", { method: "POST" })
+          .then(data => setStatus(data.reply || "Live automation stopped.", "success"))
+          .catch(err => setStatus(err.message, "error"));
+      }
       if (button.dataset.memoryEdit) {
         const data = root._visionMemory || {};
         const entry = (data.memories || []).find(item => item.id === button.dataset.memoryEdit);
         if (entry) memoryEditor(entry);
+      }
+      if (button.dataset.memoryToggle) {
+        toggleMemoryActive(button.dataset.memoryToggle, button.dataset.memoryActive === "true");
+      }
+      if (button.dataset.sandboxRun) {
+        const inputEl = root.querySelector("[data-sandbox-input]");
+        runSandboxCheck(button.dataset.sandboxRun, inputEl ? inputEl.value : "");
+      }
+      if (button.dataset.docGen) {
+        generateStudioDocument(button.dataset.docGen);
+      }
+      if (button.dataset.docQuick) {
+        const askForm = root.querySelector("[data-document-ask]");
+        if (askForm && askForm.elements.question) {
+          askForm.elements.question.value = button.dataset.docQuick;
+          askDocument(askForm);
+        }
+      }
+      if (button.hasAttribute("data-run-benchmark")) {
+        runBenchmarkSuite();
       }
       if (button.dataset.memoryDelete) deleteMemory(button.dataset.memoryDelete);
       if (button.hasAttribute("data-search-clear")) {
@@ -1072,6 +1515,10 @@
         status.textContent = text;
         status.dataset.kind = kind || "";
       }
+    },
+    setLiveVoiceState(label) {
+      const badge = moduleContent()?.querySelector("[data-live-voice-state]");
+      if (badge) badge.textContent = label;
     },
     setEarthCleanup(cleanup) { earthCleanup.push(cleanup); },
     getModuleName: route => moduleNames[route] || "Vision"

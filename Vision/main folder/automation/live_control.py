@@ -13,6 +13,8 @@ from ctypes import wintypes
 
 import psutil
 
+from ai_engine.task_engine import try_execute_workflow
+from automation import computer_control
 from automation.browser_tool import parse_open_command
 
 WINDOWS_APPS = {
@@ -220,6 +222,10 @@ def handle_live_command(text, session_id="default"):
     if not normalized:
         return {"reply": "Live command sunai nahi diya. Dobara boliye."}
 
+    if normalized in ("stop", "stop action", "stop automation", "ruko", "band karo"):
+        computer_control.request_stop()
+        return {"reply": "Live automation rok diya gaya hai."}
+
     utility_result = handle_utility_command(normalized)
     if utility_result is not None:
         return utility_result
@@ -294,5 +300,9 @@ def handle_live_command(text, session_id="default"):
             hostname = re.sub(r"^https?://", "", url).split("/", 1)[0]
             reply = f"{hostname} browser mein khol diya." if opened else "Website khol nahi saka."
             return {"reply": reply, "url": url, "opened": opened}
+
+    workflow_result = try_execute_workflow(text, session_id=session_id)
+    if workflow_result is not None:
+        return workflow_result
 
     return None

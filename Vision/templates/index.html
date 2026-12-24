@@ -856,6 +856,7 @@
           <span id="status" class="{{ 'configured' if ai_connected else 'needs-setup' }}">{{ "● AI Configured" if ai_connected else "● Setup Needed" }}</span>
           <span id="model-indicator" title="Selected AI provider">{{ ai_provider }}</span>
           <button id="panel-toggle" data-header-control="home" onclick="togglePanels()" title="Open AI system overview" aria-controls="dashboard-aside" aria-expanded="false"><span aria-hidden="true">☷</span><span class="button-label">System</span></button>
+          <button id="inspector-toggle" type="button" onclick="toggleContextInspector()" title="Toggle Live Context Inspector" aria-controls="context-inspector-drawer" aria-expanded="false">◈ Inspector</button>
           <button id="header-settings" type="button" data-header-control="home" onclick="navigateTo('settings')" title="Open Settings">⚙ Settings</button>
           <button id="voice-toggle" data-header-control="voice" onclick="toggleVoice()" title="Toggle voice responses">🔊 ON</button>
           <button id="stop-voice" data-header-control="chat" onclick="stopVoice()" title="Stop speaking">Stop</button>
@@ -956,8 +957,21 @@
             <button class="composer-toggle" type="button" id="memory-toggle" aria-pressed="true" onclick="togglePreference('memory')">◉ Memory ON</button>
             <select class="model-select" id="model-select" aria-label="AI model" onchange="setModel(this.value)">
               <option value="groq" {% if not groq_available %}disabled{% endif %}>✣ Groq{% if not groq_available %} (not configured){% endif %}</option>
-              <option value="openai" {% if not openai_available %}disabled{% endif %}>✣ OpenAI{% if not openai_available %} (not configured){% endif %}</option>
+              <option value="gemini" {% if not gemini_available %}disabled{% endif %}>✣ Gemini{% if not gemini_available %} (not configured){% endif %}</option>
             </select>
+            <select class="model-select" id="agent-select" aria-label="AI Agent" onchange="setAgent(this.value)">
+              <option value="auto">✦ Auto Orchestrator</option>
+            </select>
+            <select class="model-select" id="mode-select" aria-label="Execution Mode" onchange="setTaskMode(this.value)">
+              <option value="STANDARD">Mode: Standard</option>
+              <option value="REASONING">Mode: Reasoning</option>
+              <option value="RESEARCH">Mode: Research</option>
+              <option value="CODING">Mode: Coding</option>
+            </select>
+            <select class="model-select" id="tone-select" aria-label="Emotional Tone" onchange="setTone(this.value)">
+              <option value="PROFESSIONAL">Tone: Professional</option>
+            </select>
+            <button class="composer-toggle" type="button" id="deep-think-toggle" aria-pressed="false" onclick="toggleDeepThinking()">◇ Deep Think OFF</button>
           </div>
         </form>
         <div id="settings-panel-placeholder"></div>
@@ -967,7 +981,11 @@
           <div class="settings-row"><span>Spoken replies</span><button type="button" class="composer-toggle" onclick="toggleVoice()">♬ Voice ON</button></div>
           <div class="settings-row"><span>Automatic web search</span><button type="button" class="composer-toggle" onclick="togglePreference('search')">◎ Auto-Search ON</button></div>
           <div class="settings-row"><span>Personal memory</span><button type="button" class="composer-toggle" onclick="togglePreference('memory')">◉ Memory ON</button></div>
-          <div class="settings-row"><label for="settings-model">AI provider</label><select class="model-select" id="settings-model" onchange="setModel(this.value)"><option value="groq" {% if not groq_available %}disabled{% endif %}>Groq{% if not groq_available %} (not configured){% endif %}</option><option value="openai" {% if not openai_available %}disabled{% endif %}>OpenAI{% if not openai_available %} (not configured){% endif %}</option></select></div>
+          <div class="settings-row"><label for="settings-model">AI provider</label><select class="model-select" id="settings-model" onchange="setModel(this.value)"><option value="groq" {% if not groq_available %}disabled{% endif %}>Groq{% if not groq_available %} (not configured){% endif %}</option><option value="gemini" {% if not gemini_available %}disabled{% endif %}>Gemini{% if not gemini_available %} (not configured){% endif %}</option></select></div>
+          <div class="settings-row"><label for="settings-agent">Specialized agent</label><select class="model-select" id="settings-agent" onchange="setAgent(this.value)"><option value="auto">Vision AI Orchestrator (Auto)</option></select></div>
+          <div class="settings-row"><label for="settings-mode">Task mode</label><select class="model-select" id="settings-mode" onchange="setTaskMode(this.value)"><option value="STANDARD">Standard</option><option value="REASONING">Reasoning</option><option value="RESEARCH">Research</option><option value="CODING">Coding</option></select></div>
+          <div class="settings-row"><label for="settings-tone">Emotional tone</label><select class="model-select" id="settings-tone" onchange="setTone(this.value)"><option value="PROFESSIONAL">Professional</option></select></div>
+          <div class="settings-row"><span>Deep thinking</span><button type="button" class="composer-toggle" id="settings-deep-think" aria-pressed="false" onclick="toggleDeepThinking()">◇ Deep Think OFF</button></div>
         </section>
       </section>
       <section id="chat-view" aria-label="Vision chat">
@@ -998,6 +1016,13 @@
       <section id="module-view" aria-live="polite" aria-label="Vision module" hidden>
         <div id="module-content"></div>
       </section>
+      <aside id="context-inspector-drawer" aria-label="Live Context Inspector" hidden>
+        <div class="inspector-header">
+          <strong>Live Context Inspector</strong>
+          <button type="button" class="composer-toggle" onclick="toggleContextInspector(false)" aria-label="Close Context Inspector">✕</button>
+        </div>
+        <div id="inspector-body" class="inspector-card">Loading context state…</div>
+      </aside>
     </main>
   </div>
 
@@ -1040,14 +1065,14 @@
       window.dispatchEvent(new Event("vision-motion-change"));
     };
     document.body.classList.toggle("reduce-motion", reducedMotionEnabled);
-    const openAIAvailable = {{ "true" if openai_available else "false" }};
+    const geminiAvailable = {{ "true" if gemini_available else "false" }};
     const groqAvailable = {{ "true" if groq_available else "false" }};
     const searchConfigured = {{ "true" if search_connected else "false" }};
-    const defaultModel = openAIAvailable ? "openai" : groqAvailable ? "groq" : "groq";
+    const defaultModel = groqAvailable ? "groq" : geminiAvailable ? "gemini" : "groq";
     const storedModel = localStorage.getItem("vision_model") || "";
     const storedModelIsManual = localStorage.getItem("vision_model_manual") === "true";
-    const storedModelIsAvailable = storedModel === "openai"
-      ? openAIAvailable
+    const storedModelIsAvailable = storedModel === "gemini"
+      ? geminiAvailable
       : storedModel === "groq" && groqAvailable;
     let selectedModel = storedModelIsManual && storedModelIsAvailable
       ? storedModel
@@ -1271,7 +1296,7 @@
     if (!reducedMotion) requestAnimationFrame(animateSpace);
 
     function appendInlineMarkdown(container, text) {
-      const tokenPattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\n]+)\*|_([^_\n]+)_|(https?:\/\/[^\s<]+)/g;
+      const tokenPattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\\\(([^)]+)\\\)|\$([^$\n]{1,120})\$|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\n]+)\*|_([^_\n]+)_|(https?:\/\/[^\s<]+)/g;
       let cursor = 0;
       let match;
       while ((match = tokenPattern.exec(text)) !== null) {
@@ -1283,39 +1308,81 @@
           link.rel = "noopener noreferrer";
           link.textContent = match[1];
           container.appendChild(link);
-        } else if (match[3]) {
+        } else if (match[3] || match[4]) {
+          const math = document.createElement("span");
+          math.className = "vision-math";
+          math.textContent = (match[3] || match[4]).trim();
+          container.appendChild(math);
+        } else if (match[5]) {
           const code = document.createElement("code");
-          code.textContent = match[3];
+          code.textContent = match[5];
           container.appendChild(code);
-        } else if (match[4] || match[5]) {
-          const strong = document.createElement("strong");
-          strong.textContent = match[4] || match[5];
-          container.appendChild(strong);
         } else if (match[6] || match[7]) {
+          const strong = document.createElement("strong");
+          strong.textContent = match[6] || match[7];
+          container.appendChild(strong);
+        } else if (match[8] || match[9]) {
           const emphasis = document.createElement("em");
-          emphasis.textContent = match[6] || match[7];
+          emphasis.textContent = match[8] || match[9];
           container.appendChild(emphasis);
-        } else if (match[8]) {
-          const url = match[8].replace(/[),.;!?]+$/, "");
+        } else if (match[10]) {
+          const url = match[10].replace(/[),.;!?]+$/, "");
           const link = document.createElement("a");
           link.href = url;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
           link.textContent = url;
           container.appendChild(link);
-          container.appendChild(document.createTextNode(match[8].slice(url.length)));
+          container.appendChild(document.createTextNode(match[10].slice(url.length)));
         }
         cursor = tokenPattern.lastIndex;
       }
       container.appendChild(document.createTextNode(text.slice(cursor)));
     }
 
+    function detectCodeLanguage(rawCode, declaredLang) {
+      const lang = String(declaredLang || "").trim().toLowerCase();
+      if (lang) return lang;
+      const sample = String(rawCode || "").trim();
+      if (/^\s*[\[{][\s\S]*[\]}]\s*$/.test(sample) && /"\w+"\s*:/.test(sample)) return "json";
+      if (/\b(?:def |import |from .+ import |elif |print\()/.test(sample)) return "python";
+      if (/\b(?:function |const |let |=>|console\.log\()/.test(sample)) return "javascript";
+      if (/^\s*<!doctype html|<html|<div/i.test(sample)) return "html";
+      if (/\b(?:SELECT|INSERT|UPDATE|CREATE TABLE)\b/i.test(sample)) return "sql";
+      return "code";
+    }
+
+    function highlightCodeElement(codeEl, rawCode) {
+      const tokenRe = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(def|class|return|import|from|as|if|elif|else|for|while|try|except|with|async|await|function|const|let|var|true|false|null|None|True|False|SELECT|FROM|WHERE)\b|\b(\d+(?:\.\d+)?)\b/g;
+      let cursor = 0;
+      let match;
+      while ((match = tokenRe.exec(rawCode)) !== null) {
+        if (match.index > cursor) {
+          codeEl.appendChild(document.createTextNode(rawCode.slice(cursor, match.index)));
+        }
+        const span = document.createElement("span");
+        span.className = match[1] ? "hl-cmt" : match[2] ? "hl-str" : match[3] ? "hl-kw" : "hl-num";
+        span.textContent = match[0];
+        codeEl.appendChild(span);
+        cursor = tokenRe.lastIndex;
+      }
+      if (cursor < rawCode.length) {
+        codeEl.appendChild(document.createTextNode(rawCode.slice(cursor)));
+      }
+    }
+
     function renderMarkdown(container, text) {
       container.replaceChildren();
-      const lines = String(text).replace(/\r/g, "").split("\n");
+      const cleanedText = String(text || "")
+        .replace(/\r/g, "")
+        .replace(/^(?:code|python|javascript|json|text|bash|html|css|sql)Copy\s*$/gm, "");
+      const lines = cleanedText.split("\n");
       let paragraph = [];
-      let list = null;
+      let listStack = [];
       let codeLines = null;
+      let codeLang = "";
+      let tableRows = null;
+      let mathLines = null;
 
       function flushParagraph() {
         if (!paragraph.length) return;
@@ -1326,25 +1393,104 @@
         paragraph = [];
       }
 
-      function closeList() {
-        list = null;
+      function closeLists() {
+        listStack = [];
+      }
+
+      function flushTable() {
+        if (!tableRows || !tableRows.length) {
+          tableRows = null;
+          return;
+        }
+        const wrap = document.createElement("div");
+        wrap.className = "vision-table-wrap";
+        const table = document.createElement("table");
+        table.className = "vision-table";
+        const thead = document.createElement("thead");
+        const tbody = document.createElement("tbody");
+
+        tableRows.forEach((cells, idx) => {
+          if (idx === 1 && cells.every(c => /^:?-{2,}:?$/.test(c.trim()))) return;
+          const tr = document.createElement("tr");
+          cells.forEach(cellText => {
+            const cell = document.createElement(idx === 0 ? "th" : "td");
+            appendInlineMarkdown(cell, cellText.trim());
+            tr.appendChild(cell);
+          });
+          if (idx === 0) thead.appendChild(tr);
+          else tbody.appendChild(tr);
+        });
+        table.append(thead, tbody);
+        wrap.appendChild(table);
+        container.appendChild(wrap);
+        tableRows = null;
       }
 
       function flushCode() {
+        const rawCode = codeLines.join("\n");
+        const detectedLang = detectCodeLanguage(rawCode, codeLang);
+        const wrapper = document.createElement("div");
+        wrapper.className = "vision-code-block";
+        const header = document.createElement("div");
+        header.className = "vision-code-header";
+        const lang = document.createElement("span");
+        lang.className = "vision-code-lang";
+        lang.textContent = detectedLang;
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "vision-copy-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.title = "Copy code";
+        copyBtn.addEventListener("click", async () => {
+          const ok = await copyTextToClipboard(rawCode, null);
+          if (!ok) return;
+          copyBtn.textContent = "Copied ✓";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+        });
+        header.append(lang, copyBtn);
         const pre = document.createElement("pre");
         const code = document.createElement("code");
-        code.textContent = codeLines.join("\n");
+        highlightCodeElement(code, rawCode);
         pre.appendChild(code);
-        container.appendChild(pre);
+        wrapper.append(header, pre);
+        container.appendChild(wrapper);
         codeLines = null;
+        codeLang = "";
+      }
+
+      function flushMath() {
+        if (!mathLines) return;
+        const div = document.createElement("div");
+        div.className = "vision-math-block";
+        div.textContent = mathLines.join("\n").trim();
+        container.appendChild(div);
+        mathLines = null;
       }
 
       for (const line of lines) {
-        if (/^\s*```/.test(line)) {
+        if (/^\s*(?:\$\$|\\\[|\\])\s*$/.test(line)) {
           flushParagraph();
-          closeList();
-          if (codeLines === null) codeLines = [];
-          else flushCode();
+          flushTable();
+          closeLists();
+          if (mathLines === null) mathLines = [];
+          else flushMath();
+          continue;
+        }
+        if (mathLines !== null) {
+          mathLines.push(line);
+          continue;
+        }
+        const fence = line.match(/^\s*```([A-Za-z0-9_+-]*)/);
+        if (fence) {
+          flushParagraph();
+          flushTable();
+          closeLists();
+          if (codeLines === null) {
+            codeLines = [];
+            codeLang = fence[1] || "";
+          } else {
+            flushCode();
+          }
           continue;
         }
         if (codeLines !== null) {
@@ -1352,47 +1498,119 @@
           continue;
         }
 
+        const isTableLine = /^\s*\|.+\|\s*$/.test(line);
+        if (isTableLine) {
+          flushParagraph();
+          closeLists();
+          if (!tableRows) tableRows = [];
+          const cells = line.trim().slice(1, -1).split("|");
+          tableRows.push(cells);
+          continue;
+        } else if (tableRows) {
+          flushTable();
+        }
+
         const heading = line.match(/^\s{0,3}(#{1,4})\s+(.+)$/);
-        const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
-        const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+        const bullet = line.match(/^(\s*)[-*+]\s+(.+)$/);
+        const ordered = line.match(/^(\s*)\d+[.)]\s+(.+)$/);
         const quote = line.match(/^\s*>\s?(.*)$/);
         if (!line.trim() || heading || bullet || ordered || quote || /^\s*(?:---+|\*\*\*+)\s*$/.test(line)) {
           flushParagraph();
         }
         if (heading) {
-          closeList();
+          closeLists();
           const level = Math.min(4, heading[1].length + 1);
           const element = document.createElement(`h${level}`);
           appendInlineMarkdown(element, heading[2]);
           container.appendChild(element);
         } else if (bullet || ordered) {
+          const match = bullet || ordered;
+          const indent = Math.floor((match[1] || "").length / 2);
           const type = bullet ? "ul" : "ol";
-          if (!list || list.tagName.toLowerCase() !== type) {
-            closeList();
-            list = document.createElement(type);
-            container.appendChild(list);
+          while (listStack.length > indent + 1) listStack.pop();
+          if (!listStack.length || listStack.length <= indent || listStack[listStack.length - 1].tagName.toLowerCase() !== type) {
+            const newList = document.createElement(type);
+            if (listStack.length && listStack[listStack.length - 1].lastElementChild) {
+              listStack[listStack.length - 1].lastElementChild.appendChild(newList);
+            } else {
+              container.appendChild(newList);
+            }
+            listStack.push(newList);
           }
           const item = document.createElement("li");
-          appendInlineMarkdown(item, (bullet || ordered)[1]);
-          list.appendChild(item);
+          appendInlineMarkdown(item, match[2]);
+          listStack[listStack.length - 1].appendChild(item);
         } else if (quote) {
-          closeList();
+          closeLists();
           const blockquote = document.createElement("blockquote");
           appendInlineMarkdown(blockquote, quote[1]);
           container.appendChild(blockquote);
         } else if (/^\s*(?:---+|\*\*\*+)\s*$/.test(line)) {
-          closeList();
+          closeLists();
           container.appendChild(document.createElement("hr"));
         } else if (!line.trim()) {
-          closeList();
+          closeLists();
         } else {
-          closeList();
+          closeLists();
           paragraph.push(line.trim());
         }
       }
       flushParagraph();
-      closeList();
+      flushTable();
+      flushMath();
+      closeLists();
       if (codeLines !== null) flushCode();
+    }
+
+    async function copyTextToClipboard(rawText, htmlElement) {
+      const plain = String(rawText || "");
+      if (!plain) return false;
+      if (navigator.clipboard && typeof navigator.clipboard.write === "function" && typeof window.ClipboardItem === "function" && htmlElement) {
+        try {
+          const clone = htmlElement.cloneNode(true);
+          clone.querySelectorAll(".vision-code-header, .vision-response-actions, .routing-meta-badge").forEach(el => el.remove());
+          const item = new ClipboardItem({
+            "text/plain": new Blob([plain], { type: "text/plain" }),
+            "text/html": new Blob([clone.innerHTML], { type: "text/html" })
+          });
+          await navigator.clipboard.write([item]);
+          return true;
+        } catch {
+          // Fall through to plain-text Clipboard API
+        }
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(plain);
+          return true;
+        } catch {
+          // Fall through to textarea fallback
+        }
+      }
+      const textarea = document.createElement("textarea");
+      textarea.value = plain;
+      textarea.setAttribute("readonly", "");
+      textarea.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+      document.body.appendChild(textarea);
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      textarea.remove();
+      return ok;
+    }
+
+    function setBotResponseCopyState(contentEl, rawText, visible = true) {
+      const messageEl = contentEl?.parentElement;
+      if (!messageEl || !messageEl.classList.contains("bot")) return;
+      const clean = String(rawText || "").replace(/^Vision:\s*/, "");
+      messageEl.dataset.rawResponse = clean;
+      const actions = messageEl.querySelector(".vision-response-actions");
+      if (actions) actions.hidden = !visible || !clean.trim();
     }
 
     function appendMessage(sender, message, isImage = false) {
@@ -1413,21 +1631,92 @@
       const content = document.createElement("div");
       content.className = "message-content";
 
+      let rawText = "";
       if (isImage) {
         const image = document.createElement("img");
         image.src = message;
         image.alt = "Generated image";
         content.appendChild(image);
       } else {
-        const text = String(message).replace(/^(?:You|Vision):\s*/, "");
-        if (sender === "user") content.textContent = text;
-        else renderMarkdown(content, text);
+        rawText = String(message).replace(/^(?:You|Vision):\s*/, "");
+        if (sender === "user") content.textContent = rawText;
+        else renderMarkdown(content, rawText);
       }
 
       div.append(avatar, content);
+
+      if (sender === "bot" && !isImage) {
+        div.dataset.rawResponse = rawText;
+        const actions = document.createElement("div");
+        actions.className = "vision-response-actions";
+        actions.hidden = !rawText.trim();
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "vision-copy-response-btn";
+        copyBtn.title = "Copy full response";
+        copyBtn.setAttribute("aria-label", "Copy full response");
+        copyBtn.textContent = "⧉ Copy";
+
+        let restoreTimer = null;
+        copyBtn.addEventListener("click", async () => {
+          const fullText = div.dataset.rawResponse || content.innerText || "";
+          const copied = await copyTextToClipboard(fullText, content);
+          if (!copied) return;
+          copyBtn.classList.add("is-copied");
+          copyBtn.textContent = "Copied ✓";
+          if (restoreTimer) clearTimeout(restoreTimer);
+          restoreTimer = setTimeout(() => {
+            copyBtn.classList.remove("is-copied");
+            copyBtn.textContent = "⧉ Copy";
+          }, 2000);
+        });
+
+        actions.appendChild(copyBtn);
+        div.appendChild(actions);
+      }
+
       chatBox.appendChild(div);
       chatBox.scrollTop = chatBox.scrollHeight;
       return content;
+    }
+
+    function isSafeDownloadUrl(url) {
+      const value = String(url || "").trim();
+      return /^\/generated\/[^\\]+$/.test(value) || /^https?:\/\//i.test(value);
+    }
+
+    function appendPdfDownloadControls(container, data) {
+      const targetUrl = data ? (data.pdf_url || data.download_url) : "";
+      if (!data || !isSafeDownloadUrl(targetUrl)) return;
+      const link = document.createElement("a");
+      link.href = targetUrl;
+      link.download = data.filename || "Vision-document";
+      link.className = "video-link";
+      link.textContent = data.filename ? `Download ${data.filename}` : "Download file";
+      link.addEventListener("click", async event => {
+        try {
+          const head = await fetch(targetUrl, { method: "HEAD" });
+          if (!head.ok) {
+            event.preventDefault();
+            setStatus("The generated file is no longer accessible on the server.", "#ff7777");
+          }
+        } catch {
+          // Allow browser default download attempt if HEAD is blocked
+        }
+      });
+      container.appendChild(document.createElement("br"));
+      container.appendChild(link);
+      const saveButton = document.createElement("button");
+      saveButton.type = "button";
+      saveButton.className = "video-link";
+      saveButton.textContent = "Save file as…";
+      saveButton.addEventListener("click", () => {
+        savePdfAs(data.filename || "Vision-document", targetUrl)
+          .catch(error => setStatus(error.message, "#ff7777"));
+      });
+      container.appendChild(document.createTextNode(" "));
+      container.appendChild(saveButton);
     }
 
     function appendWorkspaceSnapshot(snapshot) {
@@ -1548,6 +1837,15 @@
       document.getElementById("presence-label").textContent = label;
       document.getElementById("chat-presence-label").textContent = label;
       document.getElementById("system-activity").textContent = label;
+      const stateLabelMap = {
+        idle: "Ready",
+        listening: "Listening",
+        thinking: "Thinking",
+        searching: "Thinking",
+        speaking: "Speaking",
+        error: "Error"
+      };
+      if (stateLabelMap[state]) window.VisionModules?.setLiveVoiceState?.(stateLabelMap[state]);
       if (state !== "listening") {
         document.getElementById("globe-stage").style.setProperty("--globe-scale", "1");
         document.querySelector(".chat-core-visual").style.setProperty("--globe-scale", "1");
@@ -1687,7 +1985,7 @@
       });
       document.getElementById("model-select").value = selectedModel;
       document.getElementById("settings-model").value = selectedModel;
-      const modelName = selectedModel === "openai" ? "OpenAI" : "Groq";
+      const modelName = selectedModel === "gemini" ? "Gemini" : "Groq";
       document.getElementById("model-indicator").textContent = modelName;
       document.getElementById("system-model").textContent = modelName;
     }
@@ -1706,8 +2004,8 @@
     }
 
     function setModel(model) {
-      if (model === "openai" && !openAIAvailable) {
-        setStatus("● OpenAI is not configured", "#ff7777");
+      if (model === "gemini" && !geminiAvailable) {
+        setStatus("● Gemini is not configured", "#ff7777");
         syncDashboardControls();
         return;
       }
@@ -1716,7 +2014,7 @@
         syncDashboardControls();
         return;
       }
-      selectedModel = model === "openai" ? "openai" : "groq";
+      selectedModel = model === "gemini" ? "gemini" : "groq";
       localStorage.setItem("vision_model", selectedModel);
       localStorage.setItem("vision_model_manual", "true");
       syncDashboardControls();
@@ -2030,6 +2328,116 @@
       setLoading(true, searching ? "searching" : "thinking");
 
       try {
+        if (!attachments.length) {
+          const streamPayload = {
+            message,
+            session_id: sessionId,
+            auto_search: autoSearchEnabled,
+            memory_enabled: memoryEnabled,
+            model: selectedModel
+          };
+          if (selectedAgent && selectedAgent !== "auto") streamPayload.agent_id = selectedAgent;
+          if (selectedTaskMode && selectedTaskMode !== "STANDARD") streamPayload.task_mode = selectedTaskMode;
+          if (deepThinkingEnabled) streamPayload.deep_thinking = true;
+          if (selectedTone && selectedTone !== "PROFESSIONAL") streamPayload.tone = selectedTone;
+
+          const streamResp = await fetch("/chat/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(streamPayload)
+          });
+          if (!streamResp.ok) {
+            const errData = await streamResp.json().catch(() => ({}));
+            throw new Error(errData.error || `The request failed (${streamResp.status}).`);
+          }
+          if (streamResp.body && (streamResp.headers.get("content-type") || "").includes("text/event-stream")) {
+            typing.remove();
+            const replyContent = appendMessage("bot", "");
+            let streamText = "";
+            let streamRouting = null;
+            let rafPending = false;
+            const scheduleRender = () => {
+              if (rafPending) return;
+              rafPending = true;
+              requestAnimationFrame(() => {
+                rafPending = false;
+                renderMarkdown(replyContent, streamText);
+                chatBox.scrollTop = chatBox.scrollHeight;
+              });
+            };
+
+            const reader = streamResp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let completePayload = null;
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const parts = buffer.split("\n\n");
+              buffer = parts.pop() || "";
+              for (const part of parts) {
+                const line = part.trim();
+                if (!line.startsWith("data: ")) continue;
+                let evt;
+                try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+                if (evt.type === "meta" && evt.routing) {
+                  streamRouting = evt.routing;
+                } else if (evt.type === "chunk" && evt.text) {
+                  streamText += evt.text;
+                  scheduleRender();
+                } else if (evt.type === "error") {
+                  throw new Error(evt.error || "Streaming response failed.");
+                } else if (evt.type === "done") {
+                  streamText = evt.reply || streamText;
+                  if (evt.routing) streamRouting = evt.routing;
+                } else if (evt.type === "complete" && evt.payload) {
+                  completePayload = evt.payload;
+                }
+              }
+            }
+
+            if (completePayload) {
+              replyContent.parentElement.remove();
+              const data = completePayload;
+              if (data.workspace) {
+                appendWorkspaceSnapshot(data.workspace);
+                saveChatMessage(historyMessage, data.reply || "Project structure shown.");
+                if (voiceEnabled && data.reply) speakText(data.reply);
+                return;
+              }
+              if (data.image) {
+                appendMessage("bot", data.image, true);
+                saveChatMessage(historyMessage, "Image generated");
+                if (voiceEnabled) speakText("Image generated successfully.");
+                return;
+              }
+              if (data.reply) {
+                const msgEl = appendMessage("bot", `Vision: ${data.reply}`);
+                if (data.pdf_url || data.download_url) appendPdfDownloadControls(msgEl, data);
+                if (data.job_id) checkVideoStatus(data.status_url || `/video_status/${data.job_id}`);
+                if (voiceEnabled) speakText(data.reply);
+                saveChatMessage(historyMessage, data.reply);
+                refreshContextInspector();
+                return;
+              }
+            }
+
+            renderMarkdown(replyContent, streamText);
+            setBotResponseCopyState(replyContent, streamText, true);
+            if (streamRouting && streamRouting.agent_name) {
+              const badge = document.createElement("div");
+              badge.className = "routing-meta-badge";
+              badge.textContent = `${streamRouting.agent_name} · ${streamRouting.task_mode}${streamRouting.deep_thinking ? " · Deep Think" : ""}`;
+              replyContent.appendChild(badge);
+            }
+            refreshContextInspector();
+            if (voiceEnabled && streamText) speakText(streamText);
+            saveChatMessage(historyMessage, streamText);
+            return;
+          }
+        }
+
         let body;
         let headers;
         if (attachments.length) {
@@ -2039,16 +2447,25 @@
           body.append("auto_search", String(autoSearchEnabled));
           body.append("memory_enabled", String(memoryEnabled));
           body.append("model", selectedModel);
+          if (selectedAgent && selectedAgent !== "auto") body.append("agent_id", selectedAgent);
+          if (selectedTaskMode && selectedTaskMode !== "STANDARD") body.append("task_mode", selectedTaskMode);
+          if (deepThinkingEnabled) body.append("deep_thinking", "true");
+          if (selectedTone && selectedTone !== "PROFESSIONAL") body.append("tone", selectedTone);
           attachments.forEach(file => body.append("files", file, file.name));
         } else {
           headers = { "Content-Type": "application/json" };
-          body = JSON.stringify({
+          const payload = {
             message,
             session_id: sessionId,
             auto_search: autoSearchEnabled,
             memory_enabled: memoryEnabled,
             model: selectedModel
-          });
+          };
+          if (selectedAgent && selectedAgent !== "auto") payload.agent_id = selectedAgent;
+          if (selectedTaskMode && selectedTaskMode !== "STANDARD") payload.task_mode = selectedTaskMode;
+          if (deepThinkingEnabled) payload.deep_thinking = true;
+          if (selectedTone && selectedTone !== "PROFESSIONAL") payload.tone = selectedTone;
+          body = JSON.stringify(payload);
         }
         let response;
         try {
@@ -2091,6 +2508,14 @@
 
         if (data.reply) {
           const replyMessage = appendMessage("bot", `Vision: ${data.reply}`);
+          if (data.routing && data.routing.agent_name) {
+            const badge = document.createElement("div");
+            badge.className = "routing-meta-badge";
+            badge.textContent = `${data.routing.agent_name} · ${data.routing.task_mode}${data.routing.deep_thinking ? " · Deep Think" : ""}`;
+            replyMessage.appendChild(document.createElement("br"));
+            replyMessage.appendChild(badge);
+          }
+          refreshContextInspector();
           if (data.url) {
             const link = document.createElement("a");
             link.href = data.url;
@@ -2101,24 +2526,8 @@
             replyMessage.appendChild(document.createElement("br"));
             replyMessage.appendChild(link);
           }
-          if (data.pdf_url) {
-            const link = document.createElement("a");
-            link.href = data.pdf_url;
-            link.download = data.filename || "Vision-summary.pdf";
-            link.className = "video-link";
-            link.textContent = "Download summary PDF";
-            replyMessage.appendChild(document.createElement("br"));
-            replyMessage.appendChild(link);
-            const saveButton = document.createElement("button");
-            saveButton.type = "button";
-            saveButton.className = "video-link";
-            saveButton.textContent = "Save PDF as…";
-            saveButton.addEventListener("click", () => {
-              savePdfAs(data.filename || "Vision-summary.pdf", data.pdf_url)
-                .catch(error => setStatus(error.message, "#ff7777"));
-            });
-            replyMessage.appendChild(document.createTextNode(" "));
-            replyMessage.appendChild(saveButton);
+          if (data.pdf_url || data.download_url) {
+            appendPdfDownloadControls(replyMessage, data);
           }
           saveChatMessage(historyMessage, data.reply);
 
@@ -2146,30 +2555,43 @@
         "bot",
         "Vision: Video generate ho raha hai. Main status check kar raha hoon..."
       );
+      const checkingBubble = checking ? checking.parentElement : null;
+      const deadline = Date.now() + 10 * 60 * 1000;
 
       const interval = setInterval(async () => {
+        if (Date.now() > deadline) {
+          clearInterval(interval);
+          if (checkingBubble) checkingBubble.remove();
+          appendMessage("bot", "Vision: Video generation timed out. Check Media Studio later.");
+          return;
+        }
         try {
           const response = await fetch(statusUrl);
           const data = await response.json();
 
           if (data.status === "completed") {
             clearInterval(interval);
-            checking.remove();
+            if (checkingBubble) checkingBubble.remove();
             appendVideoMessage("Vision: Video ready hai!", data.video_url);
             if (voiceEnabled) speakText("Your video is ready.");
-          }
-
-          if (data.status === "failed") {
+          } else if (data.status === "failed") {
             clearInterval(interval);
-            checking.remove();
+            if (checkingBubble) checkingBubble.remove();
             appendMessage(
               "bot",
               `Vision: Video generation failed. ${data.error || ""}`
             );
+          } else if (data.status === "not_found") {
+            clearInterval(interval);
+            if (checkingBubble) checkingBubble.remove();
+            appendMessage(
+              "bot",
+              "Vision: Video job expired or server restarted. Please try generating again."
+            );
           }
         } catch {
           clearInterval(interval);
-          checking.remove();
+          if (checkingBubble) checkingBubble.remove();
           appendMessage("bot", "Vision: Video status check nahi ho saka.");
         }
       }, 5000);
@@ -2750,7 +3172,7 @@ function cleanTextForSpeech(text) {
           requestBody.append("session_id", sessionId);
           requestBody.append("auto_search", "false");
           requestBody.append("memory_enabled", "false");
-          requestBody.append("model", "openai");
+          requestBody.append("model", "gemini");
           requestBody.append("screen", screenFrame, "vision-live-screen.jpg");
         } else {
           headers["Content-Type"] = "application/json";
@@ -3230,6 +3652,158 @@ function cleanTextForSpeech(text) {
     if (currentRoute === "chat") input.focus();
     if (currentRoute === "chat") restoreActiveChat();
     else loadHistory();
+
+    let selectedAgent = localStorage.getItem("vision_agent_id") || "auto";
+    let selectedTaskMode = localStorage.getItem("vision_task_mode") || "STANDARD";
+    let selectedTone = localStorage.getItem("vision_tone") || "PROFESSIONAL";
+    let deepThinkingEnabled = localStorage.getItem("vision_deep_thinking") === "true";
+
+    function syncIntelligenceControls() {
+      ["agent-select", "settings-agent"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = selectedAgent;
+      });
+      ["mode-select", "settings-mode"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = selectedTaskMode;
+      });
+      ["tone-select", "settings-tone"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = selectedTone;
+      });
+      ["deep-think-toggle", "settings-deep-think"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.setAttribute("aria-pressed", String(deepThinkingEnabled));
+          el.textContent = deepThinkingEnabled ? "◆ Deep Think ON" : "◇ Deep Think OFF";
+        }
+      });
+    }
+
+    function setAgent(value) {
+      selectedAgent = value || "auto";
+      localStorage.setItem("vision_agent_id", selectedAgent);
+      syncIntelligenceControls();
+      refreshContextInspector();
+    }
+
+    function setTaskMode(value) {
+      selectedTaskMode = value || "STANDARD";
+      localStorage.setItem("vision_task_mode", selectedTaskMode);
+      syncIntelligenceControls();
+      refreshContextInspector();
+    }
+
+    function setTone(value) {
+      selectedTone = value || "PROFESSIONAL";
+      localStorage.setItem("vision_tone", selectedTone);
+      syncIntelligenceControls();
+      refreshContextInspector();
+    }
+
+    function toggleDeepThinking() {
+      deepThinkingEnabled = !deepThinkingEnabled;
+      localStorage.setItem("vision_deep_thinking", String(deepThinkingEnabled));
+      syncIntelligenceControls();
+    }
+
+    async function loadIntelligenceRegistry() {
+      try {
+        const res = await fetch("/api/agents");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.agents)) {
+          ["agent-select", "settings-agent"].forEach(id => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            sel.replaceChildren();
+            data.agents.forEach(a => {
+              const opt = document.createElement("option");
+              opt.value = a.id;
+              opt.textContent = a.id === "auto" ? "✦ Auto Orchestrator" : a.name;
+              sel.appendChild(opt);
+            });
+          });
+        }
+        if (Array.isArray(data.tones)) {
+          ["tone-select", "settings-tone"].forEach(id => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            sel.replaceChildren();
+            data.tones.forEach(t => {
+              const opt = document.createElement("option");
+              opt.value = t.id;
+              opt.textContent = id === "tone-select" ? `Tone: ${t.label}` : t.label;
+              sel.appendChild(opt);
+            });
+          });
+        }
+        syncIntelligenceControls();
+      } catch (err) {
+        console.warn("Could not load intelligence registry:", err);
+      }
+    }
+
+    async function refreshContextInspector() {
+      const drawer = document.getElementById("context-inspector-drawer");
+      const body = document.getElementById("inspector-body");
+      if (!drawer || !body || drawer.hidden) return;
+      try {
+        const url = `/api/context/inspect?session_id=${encodeURIComponent(sessionId)}&agent_id=${encodeURIComponent(selectedAgent)}&task_mode=${encodeURIComponent(selectedTaskMode)}&tone=${encodeURIComponent(selectedTone)}`;
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const data = await res.json();
+        const plan = data.context_plan || {};
+        const used = plan.estimated_used_tokens || 0;
+        const budget = plan.budget_tokens || 24000;
+        const pct = plan.utilization_percent || 0;
+        const chunks = Array.isArray(plan.retrieved_chunks) ? plan.retrieved_chunks : [];
+        const memories = Array.isArray(data.active_memories) ? data.active_memories : [];
+        const esc = v => String(v || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+        body.innerHTML = `
+          <div class="inspector-card">
+            <h3>Active Agent &amp; Mode</h3>
+            <div><strong>${esc(data.agent?.name || "Vision AI Orchestrator")}</strong></div>
+            <div style="opacity:.82;margin-top:3px">${esc(data.agent?.responsibility || "")}</div>
+            <div class="inspector-chip-list">
+              <span class="inspector-chip">Mode: ${esc(data.task_mode)}</span>
+              <span class="inspector-chip">Tone: ${esc(data.tone)}</span>
+              ${deepThinkingEnabled ? '<span class="inspector-chip">Deep Think ON</span>' : ''}
+            </div>
+          </div>
+          <div class="inspector-card">
+            <h3>Token Budget (${pct}%)</h3>
+            <div>${used.toLocaleString()} / ${budget.toLocaleString()} est. tokens</div>
+            <div class="inspector-bar-track"><div class="inspector-bar-fill" style="width:${pct}%"></div></div>
+            <div style="opacity:.8">History turns: ${plan.selected_history_count || 0} (omitted: ${plan.omitted_history_count || 0})</div>
+          </div>
+          <div class="inspector-card">
+            <h3>Retrieved Document Chunks (${chunks.length} / ${plan.total_indexed_chunks || 0})</h3>
+            ${chunks.length ? chunks.map(c => `<div style="margin-top:5px"><strong>${esc(c.source_name)}</strong> (${esc(c.section_ref)}) · score ${c.score}</div>`).join("") : '<div style="opacity:.7">No document chunks retrieved yet.</div>'}
+          </div>
+          <div class="inspector-card">
+            <h3>Active Memories (${data.active_memories_count || 0})</h3>
+            ${memories.length ? memories.map(m => `<div style="margin-top:4px">• ${esc(m.title)} <span class="memory-scope-badge">${esc(m.scope)}</span></div>`).join("") : '<div style="opacity:.7">No active scoped memories.</div>'}
+          </div>
+        `;
+      } catch (err) {
+        body.textContent = "Context inspector unavailable.";
+      }
+    }
+
+    function toggleContextInspector(force) {
+      const drawer = document.getElementById("context-inspector-drawer");
+      const btn = document.getElementById("inspector-toggle");
+      if (!drawer) return;
+      const open = typeof force === "boolean" ? force : drawer.hidden;
+      drawer.hidden = !open;
+      if (btn) btn.setAttribute("aria-expanded", String(open));
+      if (open) refreshContextInspector();
+    }
+
+    syncIntelligenceControls();
+    loadIntelligenceRegistry();
   </script>
 </body>
 </html>

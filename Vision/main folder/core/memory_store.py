@@ -12,6 +12,24 @@ memory_lock = threading.Lock()
 conversation_lock = threading.Lock()
 conversation_history = {}
 
+MEMORY_SCOPES = (
+    "USER_LONG_TERM",
+    "PROJECT",
+    "KNOWLEDGE_SOURCE",
+    "CONVERSATION_TEMP",
+)
+
+
+def normalize_memory_scope(scope):
+    if scope is None or not str(scope).strip():
+        return "USER_LONG_TERM"
+    normalized = str(scope).strip().upper()
+    if normalized not in MEMORY_SCOPES:
+        raise ValueError(
+            "Scope must be one of: " + ", ".join(MEMORY_SCOPES) + "."
+        )
+    return normalized
+
 
 def load_memory():
     if not os.path.exists(MEMORY_FILE):
@@ -77,7 +95,7 @@ def get_learned_knowledge(session_id, limit=8):
 
 def learned_prompt(session_id):
     entries = get_learned_knowledge(session_id)
-    memories = get_manual_memories(session_id)
+    memories = get_manual_memories(session_id, active_only=True)
 
     if not entries and not memories:
         return ""
@@ -116,7 +134,9 @@ def get_user_profile(session_id):
         return merged
 
 
-def get_manual_memories(session_id):
+def get_manual_memories(session_id, scope=None, query=None, active_only=False):
+    normalized_scope = normalize_memory_scope(scope) if scope else None
+    needle = str(query or "").strip().lower()
     with memory_lock:
         memories = memory.get("_manual", {})
         entries = []
@@ -126,20 +146,37 @@ def get_manual_memories(session_id):
             entries.extend(item for item in global_entries if isinstance(item, dict))
         if session_id != "global" and isinstance(session_entries, list):
             entries.extend(item for item in session_entries if isinstance(item, dict))
-        return [dict(entry) for entry in entries]
+        result = []
+        for entry in entries:
+            item = dict(entry)
+            item.setdefault("scope", "USER_LONG_TERM")
+            item.setdefault("active", True)
+            if normalized_scope and item["scope"] != normalized_scope:
+                continue
+            if active_only and not item["active"]:
+                continue
+            if needle:
+                hay = f"{item.get('title', '')} {item.get('content', '')}".lower()
+                if needle not in hay:
+                    continue
+            result.append(item)
+        return result
 
 
-def add_manual_memory(session_id, title, content):
+def add_manual_memory(session_id, title, content, scope="USER_LONG_TERM", active=True):
     title = str(title or "").strip()
     content = str(content or "").strip()
     if not title or not content:
         raise ValueError("A title and memory text are required.")
     if len(title) > 160 or len(content) > 10_000:
         raise ValueError("Memory title must be 160 characters and content 10,000 characters or fewer.")
+    normalized_scope = normalize_memory_scope(scope)
     entry = {
         "id": uuid.uuid4().hex,
         "title": title,
         "content": content,
+        "scope": normalized_scope,
+        "active": bool(active),
         "saved_at": datetime.now(timezone.utc).isoformat(),
     }
     with memory_lock:
@@ -151,23 +188,26 @@ def add_manual_memory(session_id, title, content):
     return dict(entry)
 
 
-def update_manual_memory(session_id, memory_id, title, content):
-    title = str(title or "").strip()
-    content = str(content or "").strip()
-    if not title or not content:
-        raise ValueError("A title and memory text are required.")
-    if len(title) > 160 or len(content) > 10_000:
-        raise ValueError("Memory title must be 160 characters and content 10,000 characters or fewer.")
+def update_manual_memory(session_id, memory_id, title=None, content=None, scope=None, active=None):
     with memory_lock:
         memories = memory.setdefault("_manual", {})
         entries = memories.get(session_id, [])
         for entry in entries:
             if isinstance(entry, dict) and entry.get("id") == memory_id:
-                entry.update({
-                    "title": title,
-                    "content": content,
+                new_title = entry.get("title", "") if title is None else str(title).strip()
+                new_content = entry.get("content", "") if content is None else str(content).strip()
+                if not new_title or not new_content:
+                    raise ValueError("A title and memory text are required.")
+                if len(new_title) > 160 or len(new_content) > 10_000:
+                    raise ValueError("Memory title must be 160 characters and content 10,000 characters or fewer.")
+                updates = {
+                    "title": new_title,
+                    "content": new_content,
+                    "scope": normalize_memory_scope(scope) if scope is not None else entry.get("scope", "USER_LONG_TERM"),
+                    "active": bool(active) if active is not None else entry.get("active", True),
                     "updated_at": datetime.now(timezone.utc).isoformat(),
-                })
+                }
+                entry.update(updates)
                 save_memory(memory)
                 return dict(entry)
     return None

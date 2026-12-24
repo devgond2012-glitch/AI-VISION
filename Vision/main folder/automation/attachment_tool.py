@@ -16,8 +16,9 @@ except ImportError:
     PdfReader = None
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-MAX_DOCUMENT_CHARS = 30000
-MAX_PDF_PAGES = 80
+MAX_DOCUMENT_CHARS = 120000
+MAX_PDF_PAGES = 200
+MAX_OCR_PAGES = 8
 MAX_IMAGE_PIXELS = 40_000_000
 MAX_IMAGE_EDGE = 2048
 MAX_DOCX_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
@@ -46,6 +47,46 @@ def _safe_display_filename(filename):
     return name[:180]
 
 
+def _ocr_image_bytes(raw_img_bytes, filename="page.png"):
+    """Extract text from an image using local pytesseract if installed, else Vision AI fallback."""
+    try:
+        import pytesseract
+        with Image.open(io.BytesIO(raw_img_bytes)) as img:
+            text = (pytesseract.image_to_string(img) or "").strip()
+            if text:
+                return text
+    except Exception:
+        pass
+
+    try:
+        from ai_engine.provider_router import execute_with_fallback, get_configured_providers
+        configured = get_configured_providers()
+        if configured.get("gemini"):
+            data_url = _prepare_image(raw_img_bytes)
+            res = execute_with_fallback(
+                primary="gemini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Extract all visible text, headings, tables, and diagram labels accurately from this page image. Do not invent missing text.",
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": f"Transcribe and describe visual content in {filename}:"},
+                        ],
+                    },
+                ],
+                callers={},
+                image_attachments=[data_url],
+                max_tokens=1500,
+            )
+            return res.text
+    except Exception:
+        pass
+    return ""
+
+
 def _extract_pdf(raw):
     if PdfReader is None:
         raise AttachmentError("PDF extraction requires pypdf. Please install it.")
@@ -59,8 +100,27 @@ def _extract_pdf(raw):
             raise AttachmentError(f"PDFs are limited to {MAX_PDF_PAGES} pages.")
         pages = []
         total_chars = 0
+        ocr_pages_used = 0
         for page_number, page in enumerate(reader.pages, start=1):
             text = (page.extract_text() or "").strip()
+            page_images = []
+            try:
+                page_images = list(getattr(page, "images", []) or [])
+            except Exception:
+                page_images = []
+
+            if not text and page_images and ocr_pages_used < MAX_OCR_PAGES:
+                ocr_parts = []
+                for img_file in page_images[:2]:
+                    ocr_text = _ocr_image_bytes(img_file.data, getattr(img_file, "name", f"page_{page_number}.png"))
+                    if ocr_text:
+                        ocr_parts.append(ocr_text)
+                if ocr_parts:
+                    ocr_pages_used += 1
+                    text = "[OCR Extracted]\n" + "\n".join(ocr_parts)
+            elif text and page_images:
+                text = f"{text}\n[Embedded images on page {page_number}: {len(page_images)}]"
+
             if not text:
                 continue
             remaining = MAX_DOCUMENT_CHARS - total_chars
@@ -71,7 +131,7 @@ def _extract_pdf(raw):
             total_chars += len(text)
         if not pages:
             raise AttachmentError(
-                "No selectable text was found in this PDF. Scanned PDFs need OCR, which is not configured."
+                "No selectable text was found in this PDF. Scanned PDFs need OCR (install pytesseract or configure OpenAI/Gemini Vision)."
             )
         return "\n\n".join(pages)
     except AttachmentError:

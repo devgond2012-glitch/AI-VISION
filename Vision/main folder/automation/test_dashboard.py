@@ -50,7 +50,7 @@ class DashboardRouteTests(unittest.TestCase):
                 "session_id": "dashboard-session",
                 "auto_search": False,
                 "memory_enabled": False,
-                "model": "openai",
+                "model": "gemini",
                 "concise_response": True,
             },
         )
@@ -62,7 +62,7 @@ class DashboardRouteTests(unittest.TestCase):
             concise_response=True,
             auto_search=False,
             memory_enabled=False,
-            model_provider="openai",
+            model_provider="gemini",
         )
 
     def test_chat_rejects_unsupported_provider_instead_of_defaulting(self):
@@ -146,22 +146,23 @@ class DashboardRouteTests(unittest.TestCase):
         )
         auto_learn.assert_not_called()
 
-    def test_openai_request_failure_names_the_selected_provider(self):
+    def test_gemini_request_failure_names_the_selected_provider(self):
+        from ai_engine import provider_router
         messages = [{"role": "user", "content": "Hello"}]
         with (
-            patch.object(llm_service, "OPENAI_KEY", "configured"),
+            patch.object(llm_service, "GEMINI_KEY", "configured"),
+            patch.object(llm_service, "get_configured_providers", return_value={"groq": False, "gemini": True, "huggingface": False}),
+            patch.object(provider_router, "get_configured_providers", return_value={"groq": False, "gemini": True, "huggingface": False}),
             patch.object(llm_service, "requires_live_search", return_value=False),
             patch.object(llm_service, "should_search_web", return_value=False),
             patch.object(llm_service, "build_messages", return_value=messages),
-            patch.object(
-                llm_service, "ask_openai", side_effect=RuntimeError("private detail")
-            ),
+            patch("ai_engine.provider_router._call_gemini_messages", side_effect=RuntimeError("private detail")),
         ):
             reply = llm_service.ask_groq(
-                "Hello", auto_search=False, model_provider="openai"
+                "Hello", auto_search=False, model_provider="gemini"
             )
 
-        self.assertIn("OpenAI", reply)
+        self.assertIn("Gemini", reply)
         self.assertNotIn("private detail", reply)
 
     def test_groq_request_failure_names_the_selected_provider(self):
@@ -259,39 +260,35 @@ class DashboardRouteTests(unittest.TestCase):
         self.assertIn("detailed answer", spoken_prompt)
         self.assertEqual(ask_model.call_args.kwargs["max_completion_tokens"], 256)
 
-    def test_openai_image_attachments_are_sent_as_multimodal_user_content(self):
+    def test_gemini_image_attachments_are_passed_for_multimodal_analysis(self):
+        from ai_engine import provider_router
+        with provider_router._health_lock:
+            provider_router._provider_health.clear()
         messages = [
             {"role": "system", "content": "Vision system prompt"},
             {"role": "user", "content": "Describe this picture"},
         ]
         image_data_url = "data:image/jpeg;base64,ZmFrZQ=="
         with (
-            patch.object(llm_service, "OPENAI_KEY", "configured"),
+            patch.object(llm_service, "GEMINI_KEY", "configured"),
+            patch.object(llm_service, "get_configured_providers", return_value={"groq": False, "gemini": True, "huggingface": False}),
+            patch.object(provider_router, "get_configured_providers", return_value={"groq": False, "gemini": True, "huggingface": False}),
             patch.object(llm_service, "requires_live_search", return_value=False),
             patch.object(llm_service, "should_search_web", return_value=False),
             patch.object(llm_service, "build_messages", return_value=messages),
-            patch.object(llm_service, "ask_openai", return_value="A blue sky.") as ask_openai,
+            patch("ai_engine.provider_router._call_gemini_messages", return_value="A blue sky.") as call_gemini,
             patch.object(llm_service, "auto_learn_exchange"),
             patch.object(llm_service, "add_exchange"),
         ):
             reply = llm_service.ask_groq(
                 "Describe this picture",
                 memory_enabled=False,
-                model_provider="openai",
+                model_provider="gemini",
                 image_attachments=[image_data_url],
             )
 
         self.assertEqual(reply, "A blue sky.")
-        self.assertEqual(
-            ask_openai.call_args.args[0][-1]["content"],
-            [
-                {"type": "text", "text": "Describe this picture"},
-                {
-                    "type": "image_url",
-                    "image_url": {"url": image_data_url, "detail": "auto"},
-                },
-            ],
-        )
+        self.assertEqual(call_gemini.call_args.kwargs["image_attachments"], [image_data_url])
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 COPY ["Vision/main folder", "/app/Vision/main folder"]
 COPY ["Vision/templates", "/app/Vision/templates"]
 
-WORKDIR /app/Vision/main folder
+WORKDIR "/app/Vision/main folder"
 
 EXPOSE 10000
 CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-10000} --workers 1 --threads 4 --timeout 180 main:app"]

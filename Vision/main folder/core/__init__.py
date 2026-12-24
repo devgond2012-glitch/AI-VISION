@@ -1,6 +1,8 @@
 from .config import (
     AI_MAX_COMPLETION_TOKENS,
     BASE_DIR,
+    GEMINI_KEY,
+    GEMINI_MODEL,
     GROQ_KEY,
     GROQ_MODEL,
     HF_IMAGE_MODEL,
@@ -11,8 +13,6 @@ from .config import (
     MAX_SEARCH_CONTEXT_CHARS,
     MEMORY_FILE,
     MODEL_FILE,
-    OPENAI_KEY,
-    OPENAI_MODEL,
     OUTPUT_DIR,
     TAVILY_KEY,
 )

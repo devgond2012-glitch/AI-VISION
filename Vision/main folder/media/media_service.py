@@ -1,7 +1,10 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
 import logging
 import os
 import queue
+import re
 import threading
 import uuid
 from io import BytesIO
@@ -40,20 +43,55 @@ VIDEO_HEIGHT = 1280
 VIDEO_FPS = 24
 
 
+def _job_meta_path(job_id):
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(job_id or ""))
+    if not safe_id:
+        return None
+    return os.path.join(OUTPUT_DIR, f"{safe_id}_job.json")
+
+
+def _persist_video_job(job_id, payload):
+    path = _job_meta_path(job_id)
+    if not path:
+        return
+    try:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+    except OSError:
+        logger.warning("Could not persist video job metadata: %s", path)
+
+
 def update_video_job(job_id, **changes):
     with video_jobs_lock:
         if job_id not in video_jobs:
             video_jobs[job_id] = {}
         video_jobs[job_id].update(changes)
+        snapshot = dict(video_jobs[job_id])
+    _persist_video_job(job_id, snapshot)
 
 
 def get_video_job(job_id):
     with video_jobs_lock:
         job = video_jobs.get(job_id)
-        return dict(job) if job else {"status": "not_found"}
+        if job:
+            return dict(job)
+    path = _job_meta_path(job_id)
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                if data.get("status") in ("queued", "processing"):
+                    data["status"] = "failed"
+                    data["error"] = "Server restarted while video was processing. Please try again."
+                return data
+        except (OSError, ValueError):
+            logger.warning("Could not read persisted video job metadata: %s", path)
+    return {"status": "not_found"}
 
 
-def generate_script(idea):
+def generate_script(idea, model_provider="groq"):
     idea = str(idea or "").strip()
     if not idea:
         raise ValueError("Video ka topic khaali hai.")
@@ -62,7 +100,8 @@ def generate_script(idea):
         "Write a clear, motivational Hindi voice-over script "
         "of approximately 60 seconds about this topic:\n"
         f"{idea}\n"
-        "Return only the spoken script."
+        "Return only the spoken script.",
+        model_provider=model_provider,
     )
     script = str(script or "").strip()
     if not script:
@@ -70,44 +109,66 @@ def generate_script(idea):
     return script
 
 
+def _crop_to_aspect_fill(img, target_width=VIDEO_WIDTH, target_height=VIDEO_HEIGHT):
+    """Center-crop an image to the target 9:16 aspect ratio without stretching."""
+    src_w, src_h = img.size
+    if src_w <= 0 or src_h <= 0:
+        return img
+    target_ratio = target_width / float(target_height)
+    src_ratio = src_w / float(src_h)
+    if abs(src_ratio - target_ratio) < 0.01:
+        return img.resize((target_width, target_height), Image.Resampling.LANCZOS)
+    if src_ratio > target_ratio:
+        new_w = max(1, int(round(src_h * target_ratio)))
+        left = (src_w - new_w) // 2
+        cropped = img.crop((left, 0, left + new_w, src_h))
+    else:
+        new_h = max(1, int(round(src_w / target_ratio)))
+        top = (src_h - new_h) // 2
+        cropped = img.crop((0, top, src_w, top + new_h))
+    return cropped.resize((target_width, target_height), Image.Resampling.LANCZOS)
+
+
 def generate_images(idea, count=DEFAULT_IMAGE_COUNT, job_id=None):
     if not job_id:
         job_id = uuid.uuid4().hex
 
     count = max(1, min(int(count), 8))
-    paths = []
+    results = {}
 
-    for index in range(count):
+    def _render_scene(index):
         prompt = (
             "Cinematic vertical 9:16 scene for a video about "
             f"{idea}. Scene {index + 1} of {count}. "
             "Consistent visual style, realistic lighting, "
             "no text, no watermark."
         )
+        image_bytes = generate_image(prompt)
+        if not image_bytes:
+            logger.warning("Image %s returned no data", index + 1)
+            return None
+        filename = f"{job_id}img{index + 1}.jpg"
+        path = os.path.join(OUTPUT_DIR, filename)
+        with Image.open(BytesIO(image_bytes)) as source:
+            framed = _crop_to_aspect_fill(source.convert("RGB"), VIDEO_WIDTH, VIDEO_HEIGHT)
+            framed.save(path, "JPEG", quality=92, optimize=True)
+        return path
 
-        try:
-            image_bytes = generate_image(prompt)
-            if not image_bytes:
-                logger.warning("Image %s returned no data", index + 1)
-                continue
+    workers = min(3, count)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_render_scene, idx): idx for idx in range(count)}
+        for future in as_completed(futures):
+            idx = futures[future]
+            try:
+                path = future.result()
+                if path:
+                    results[idx] = path
+            except ImageGenerationError:
+                logger.exception("Image provider failed on scene %s", idx + 1)
+            except Exception:
+                logger.exception("Could not save image scene %s", idx + 1)
 
-            filename = f"{job_id}img{index + 1}.jpg"
-            path = os.path.join(OUTPUT_DIR, filename)
-
-            with Image.open(BytesIO(image_bytes)) as source:
-                source.convert("RGB").save(
-                    path,
-                    "JPEG",
-                    quality=92,
-                    optimize=True,
-                )
-
-            paths.append(path)
-        except ImageGenerationError:
-            logger.exception("Image provider failed on scene %s", index + 1)
-        except Exception:
-            logger.exception("Could not save image scene %s", index + 1)
-
+    paths = [results[idx] for idx in sorted(results)]
     if not paths:
         raise RuntimeError(
             "Koi image generate nahi hui. Image provider, token "
@@ -117,10 +178,21 @@ def generate_images(idea, count=DEFAULT_IMAGE_COUNT, job_id=None):
     return paths
 
 
-async def tts_edge(text, path):
+def select_edge_tts_voice(text):
+    """Choose a Hindi Edge TTS voice for Hindi/Devanagari scripts, else English."""
+    content = str(text or "")
+    if re.search(r"[\u0900-\u097F]", content):
+        return "hi-IN-MadhurNeural"
+    if re.search(r"\b(hai|hain|nahi|karo|kya|aur|mein|aap|hum|kaise)\b", content.lower()):
+        return "hi-IN-MadhurNeural"
+    return "en-GB-RyanNeural"
+
+
+async def tts_edge(text, path, voice=None):
+    chosen_voice = voice or select_edge_tts_voice(text)
     await edge_tts.Communicate(
         text=text,
-        voice="en-GB-RyanNeural",
+        voice=chosen_voice,
     ).save(path)
 
 
@@ -198,7 +270,8 @@ def images_to_video(paths, output_path, audio_duration):
         for path in paths:
             clip = ImageClip(path)
             clip = set_clip_duration(clip, duration_per_image)
-            clip = resize_clip(clip, (VIDEO_WIDTH, VIDEO_HEIGHT))
+            if getattr(clip, "size", None) != (VIDEO_WIDTH, VIDEO_HEIGHT):
+                clip = resize_clip(clip, (VIDEO_WIDTH, VIDEO_HEIGHT))
             clips.append(clip)
 
         video = concatenate_videoclips(clips, method="compose")
@@ -263,7 +336,7 @@ def merge_all(video_path, voice_path, output_path):
             audio.close()
 
 
-def video_background(topic, job_id):
+def video_background(topic, job_id, model_provider="groq"):
     silent_path = os.path.join(OUTPUT_DIR, f"{job_id}_silent.mp4")
     final_path = os.path.join(OUTPUT_DIR, f"{job_id}_final.mp4")
 
@@ -276,7 +349,7 @@ def video_background(topic, job_id):
             error=None,
         )
 
-        script = generate_script(topic)
+        script = generate_script(topic, model_provider=model_provider)
         voice_path = create_voice(script, job_id)
         images = generate_images(
             topic,

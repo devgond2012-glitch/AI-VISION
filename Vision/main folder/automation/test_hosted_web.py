@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from core.app_factory import create_app
 from main import app
 
 
@@ -86,14 +87,14 @@ class HostedWebTests(unittest.TestCase):
         )
         with (
             patch.dict(os.environ, self.hosted_environment, clear=False),
-            patch("main.OPENAI_KEY", "configured"),
+            patch("main.GEMINI_KEY", "configured"),
         ):
             response = self.client.post(
                 "/live/command",
                 data={
                     "text": "What is on my screen?",
                     "session_id": "live-session",
-                    "model": "openai",
+                    "model": "gemini",
                     "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
                 },
                 content_type="multipart/form-data",
@@ -115,7 +116,7 @@ class HostedWebTests(unittest.TestCase):
             voice_mode=True,
             auto_search=False,
             memory_enabled=False,
-            model_provider="openai",
+            model_provider="gemini",
             image_attachments=["data:image/jpeg;base64,c2NyZWVu"],
             include_history=False,
         )
@@ -229,6 +230,40 @@ class HostedWebTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertIn("Cross-origin", response.json["error"])
+
+    def test_hosted_mutations_reject_missing_origin_header(self):
+        with patch.dict(os.environ, self.hosted_environment, clear=False):
+            response = self.client.post(
+                "/clear_conversation",
+                json={"session_id": "test"},
+                headers={"Authorization": self.auth_header},
+            )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Cross-origin", response.json["error"])
+
+    def test_hosted_wrong_credentials_return_401(self):
+        wrong_header = "Basic " + base64.b64encode(
+            b"vision-user:wrong-password"
+        ).decode("ascii")
+        with patch.dict(os.environ, self.hosted_environment, clear=False):
+            response = self.client.get(
+                "/", headers={"Authorization": wrong_header}
+            )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertIn("Basic", response.headers["WWW-Authenticate"])
+
+    def test_app_factory_builds_standalone_app_with_security_and_routes(self):
+        standalone = create_app()
+        client = standalone.test_client()
+        with patch.dict(os.environ, self.hosted_environment, clear=False):
+            health_response = client.get("/health")
+            protected_response = client.get("/")
+
+        self.assertEqual(health_response.status_code, 200)
+        self.assertEqual(health_response.json, {"ok": True})
+        self.assertEqual(protected_response.status_code, 401)
 
 
 if __name__ == "__main__":

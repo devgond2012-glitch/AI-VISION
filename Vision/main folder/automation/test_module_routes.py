@@ -9,6 +9,7 @@ import core.memory_store as memory_store
 from ai_engine import llm_service
 from ai_engine import web_search
 import main
+from media import media_service
 from automation import pdf_tool
 from docx import Document
 from main import app
@@ -33,10 +34,106 @@ class ModuleRouteTests(unittest.TestCase):
                 self.assertIn('data-route="memory"', page)
                 self.assertIn("module-app.js", page)
 
-    def test_home_selects_openai_when_it_is_the_only_configured_provider(self):
+    def test_image_request_reports_missing_image_provider_before_generation(self):
+        with (
+            patch.object(
+                main,
+                "check_image_engine",
+                return_value={"configured": False, "error": "Set HF_TOKEN on the server."},
+            ),
+            patch.object(main, "generate_image") as generate_image,
+        ):
+            response = self.client.post(
+                "/chat",
+                json={"message": "Generate image of a red fox", "model": "gemini"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json["error"], "Set HF_TOKEN on the server.")
+        generate_image.assert_not_called()
+
+    def test_image_provider_failure_is_returned_as_an_error(self):
+        with (
+            patch.object(main, "check_image_engine", return_value={"configured": True}),
+            patch.object(
+                main,
+                "generate_image",
+                side_effect=main.ImageGenerationError("Provider is unavailable."),
+            ),
+        ):
+            response = self.client.post(
+                "/chat",
+                json={"message": "Generate image of a red fox", "model": "gemini"},
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("Provider is unavailable.", response.json["error"])
+        self.assertEqual(response.json["reply"], response.json["error"])
+
+    def test_video_request_uses_selected_provider_and_requires_image_setup(self):
+        with (
+            patch.object(main, "check_image_engine", return_value={"configured": True}),
+            patch.object(main, "GROQ_KEY", "configured"),
+            patch.object(main, "GEMINI_KEY", "configured"),
+            patch.object(main.threading, "Thread") as worker,
+        ):
+            response = self.client.post(
+                "/chat",
+                json={
+                    "message": "Generate video about the ocean",
+                    "model": "gemini",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["status_url"], f"/video_status/{response.json['job_id']}")
+        self.assertEqual(worker.call_args.kwargs["args"][2], "gemini")
+        worker.return_value.start.assert_called_once_with()
+
+    def test_video_request_fails_before_queueing_without_image_provider(self):
+        with (
+            patch.object(
+                main,
+                "check_image_engine",
+                return_value={"configured": False, "error": "Set HF_TOKEN on the server."},
+            ),
+            patch.object(main.threading, "Thread") as worker,
+        ):
+            response = self.client.post(
+                "/chat",
+                json={"message": "Generate video about the ocean", "model": "groq"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json["error"], "Set HF_TOKEN on the server.")
+        worker.assert_not_called()
+
+    def test_video_request_fails_before_queueing_without_selected_script_provider(self):
+        with (
+            patch.object(main, "check_image_engine", return_value={"configured": True}),
+            patch.object(main, "GROQ_KEY", None),
+            patch.object(main.threading, "Thread") as worker,
+        ):
+            response = self.client.post(
+                "/chat",
+                json={"message": "Generate video about the ocean", "model": "groq"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("GROQ_API_KEY", response.json["error"])
+        worker.assert_not_called()
+
+    @patch("media.media_service.ask_groq", return_value="A short video script.")
+    def test_video_script_uses_selected_ai_provider(self, ask_groq):
+        script = media_service.generate_script("the ocean", model_provider="openai")
+
+        self.assertEqual(script, "A short video script.")
+        self.assertEqual(ask_groq.call_args.kwargs["model_provider"], "openai")
+
+    def test_home_selects_gemini_when_it_is_the_only_configured_provider(self):
         with (
             patch.object(main, "GROQ_KEY", None),
-            patch.object(main, "OPENAI_KEY", "configured"),
+            patch.object(main, "GEMINI_KEY", "configured"),
             patch.object(main, "check_image_engine", return_value={"configured": False}),
         ):
             response = self.client.get("/")
@@ -44,9 +141,9 @@ class ModuleRouteTests(unittest.TestCase):
         page = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn('const groqAvailable = false;', page)
-        self.assertIn('const openAIAvailable = true;', page)
+        self.assertIn('const geminiAvailable = true;', page)
         self.assertIn('const searchConfigured = true;', page)
-        self.assertIn('const defaultModel = openAIAvailable ? "openai"', page)
+        self.assertIn('const defaultModel = groqAvailable ? "groq" : geminiAvailable ? "gemini"', page)
         self.assertIn('option value="groq" disabled', page)
 
     @patch("main.ask_groq", return_value="The screen shows a spreadsheet.")
@@ -59,13 +156,13 @@ class ModuleRouteTests(unittest.TestCase):
             kind="image",
             image_data_url="data:image/jpeg;base64,c2NyZWVu",
         )
-        with patch.object(main, "OPENAI_KEY", "configured"):
+        with patch.object(main, "GEMINI_KEY", "configured"):
             response = self.client.post(
                 "/live/command",
                 data={
                     "text": "What is on my screen?",
                     "session_id": "live-session",
-                    "model": "openai",
+                    "model": "gemini",
                     "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
                 },
                 content_type="multipart/form-data",
@@ -83,7 +180,7 @@ class ModuleRouteTests(unittest.TestCase):
             voice_mode=True,
             auto_search=False,
             memory_enabled=False,
-            model_provider="openai",
+            model_provider="gemini",
             image_attachments=["data:image/jpeg;base64,c2NyZWVu"],
             include_history=False,
         )
@@ -98,19 +195,19 @@ class ModuleRouteTests(unittest.TestCase):
             kind="image",
             image_data_url="data:image/jpeg;base64,c2NyZWVu",
         )
-        with patch.object(main, "OPENAI_KEY", None):
+        with patch.object(main, "GEMINI_KEY", None):
             response = self.client.post(
                 "/live/command",
                 data={
                     "text": "What is on my screen?",
-                    "model": "openai",
+                    "model": "gemini",
                     "screen": (io.BytesIO(b"screen-image"), "vision-screen.jpg"),
                 },
                 content_type="multipart/form-data",
             )
 
         self.assertEqual(response.status_code, 503)
-        self.assertIn("OPENAI_API_KEY", response.json["error"])
+        self.assertIn("GEMINI_API_KEY", response.json["error"])
         handle_live.assert_not_called()
         ask_groq.assert_not_called()
 
@@ -124,7 +221,7 @@ class ModuleRouteTests(unittest.TestCase):
                 "/live/command",
                 data={
                     "text": "What is on my screen?",
-                    "model": "openai",
+                    "model": "gemini",
                     "screen": (io.BytesIO(b"123"), "vision-screen.jpg"),
                 },
                 content_type="multipart/form-data",
@@ -195,15 +292,15 @@ class ModuleRouteTests(unittest.TestCase):
     def test_search_api_requires_configuration_and_returns_real_sources(self):
         with (
             patch.object(main, "TAVILY_KEY", None),
-            patch.object(main, "OPENAI_KEY", None),
+            patch.object(main, "GEMINI_KEY", None),
         ):
             unavailable = self.client.post("/api/search", json={"query": "news"})
         self.assertEqual(unavailable.status_code, 503)
-        self.assertIn("TAVILY_API_KEY or OPENAI_API_KEY", unavailable.json["error"])
+        self.assertIn("TAVILY_API_KEY or GEMINI_API_KEY", unavailable.json["error"])
 
         with (
             patch.object(main, "TAVILY_KEY", None),
-            patch.object(main, "OPENAI_KEY", "configured"),
+            patch.object(main, "GEMINI_KEY", "configured"),
             patch.object(
                 main,
                 "search_web",
@@ -224,39 +321,18 @@ class ModuleRouteTests(unittest.TestCase):
             response.json["sources"][0]["content"], "Verified source excerpt"
         )
 
-    def test_web_search_uses_openai_web_search_when_tavily_is_missing(self):
-        response = SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {
-                "output": [
-                    {
-                        "type": "message",
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": "Current results mention Vision AI.",
-                                "annotations": [
-                                    {
-                                        "type": "url_citation",
-                                        "url": "https://example.com/current",
-                                        "title": "Current source",
-                                    },
-                                    {
-                                        "type": "url_citation",
-                                        "url": "javascript:alert(1)",
-                                        "title": "Unsafe source",
-                                    },
-                                ],
-                            }
-                        ],
-                    }
-                ]
-            },
-        )
+    def test_web_search_uses_gemini_web_search_when_tavily_is_missing(self):
         with (
             patch.object(web_search, "TAVILY_KEY", None),
-            patch.object(web_search, "OPENAI_KEY", "configured"),
-            patch.object(web_search.requests, "post", return_value=response) as post,
+            patch.object(web_search, "GEMINI_KEY", "configured"),
+            patch.object(
+                web_search,
+                "_search_with_gemini",
+                return_value=(
+                    "Current results mention Vision AI.",
+                    [{"title": "Current source", "url": "https://example.com/current", "content": ""}],
+                ),
+            ) as gemini_search,
         ):
             context, sources = web_search.search_web("latest Vision AI")
 
@@ -269,12 +345,7 @@ class ModuleRouteTests(unittest.TestCase):
                 "content": "",
             }],
         )
-        self.assertEqual(post.call_args.args[0], "https://api.openai.com/v1/responses")
-        self.assertEqual(
-            post.call_args.kwargs["json"]["tools"],
-            [{"type": "web_search"}],
-        )
-        self.assertEqual(post.call_args.kwargs["json"]["store"], False)
+        gemini_search.assert_called_once_with("latest Vision AI")
 
     def test_web_search_only_returns_http_sources(self):
         response = SimpleNamespace(
@@ -486,8 +557,8 @@ class ModuleRouteTests(unittest.TestCase):
         self.assertFalse(process_message.call_args.kwargs["auto_search"])
 
     @patch("main.process_chat_message", return_value={"reply": "Image received"})
-    @patch("main.OPENAI_KEY", "configured")
-    def test_chat_passes_valid_images_only_to_the_openai_vision_provider(
+    @patch("main.GEMINI_KEY", "configured")
+    def test_chat_passes_valid_images_to_gemini_vision_provider(
         self, process_message
     ):
         image_bytes = io.BytesIO()
@@ -499,7 +570,7 @@ class ModuleRouteTests(unittest.TestCase):
             data={
                 "message": "What is in this picture?",
                 "session_id": "image-session",
-                "model": "openai",
+                "model": "gemini",
                 "files": (image_bytes, "photo.png"),
             },
             content_type="multipart/form-data",
@@ -510,7 +581,8 @@ class ModuleRouteTests(unittest.TestCase):
         self.assertTrue(image_url.startswith("data:image/jpeg;base64,"))
 
     @patch("main.process_chat_message")
-    def test_chat_does_not_send_images_to_the_text_only_groq_model(self, process_message):
+    @patch("main.GEMINI_KEY", None)
+    def test_chat_reports_missing_gemini_key_for_images(self, process_message):
         image_bytes = io.BytesIO()
         Image.new("RGB", (2, 2), color="cyan").save(image_bytes, format="PNG")
         image_bytes.seek(0)
@@ -525,8 +597,8 @@ class ModuleRouteTests(unittest.TestCase):
             content_type="multipart/form-data",
         )
 
-        self.assertEqual(response.status_code, 422)
-        self.assertIn("requires the OpenAI provider", response.json["error"])
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("GEMINI_API_KEY", response.json["error"])
         process_message.assert_not_called()
 
     @patch(
