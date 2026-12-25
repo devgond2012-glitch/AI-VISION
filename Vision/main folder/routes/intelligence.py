@@ -2,12 +2,14 @@ from dataclasses import asdict
 
 from flask import Blueprint, jsonify, request
 
+from ai_engine.brain import get_session_state, list_response_modes
 from ai_engine.intelligence_core import (
     AgentRegistry,
     EMOTIONAL_TONES,
     IntelligenceRouter,
     TASK_EXECUTION_MODES,
 )
+from ai_engine.visual_planner import list_3d_scenes
 from ai_engine.long_context import (
     build_context_plan,
     get_last_context_plan,
@@ -76,7 +78,24 @@ def inspect_context_api():
             for item in active_memories[:8]
         ],
         "profile_keys": list(get_user_profile(session_id).keys()),
+        "brain_state": {
+            "current_topic": get_session_state(session_id).current_topic,
+            "knowledge_level": get_session_state(session_id).knowledge_level,
+            "preferred_language": get_session_state(session_id).preferred_language,
+            "last_mode": get_session_state(session_id).last_mode,
+            "depth_level": get_session_state(session_id).depth_level,
+        },
     })
+
+
+@bp.route("/api/brain/modes", methods=["GET"])
+def brain_modes_api():
+    return jsonify({"modes": list_response_modes()})
+
+
+@bp.route("/api/brain/scenes", methods=["GET"])
+def brain_scenes_api():
+    return jsonify({"scenes": list_3d_scenes()})
 
 
 @bp.route("/api/sandbox/math", methods=["POST"])

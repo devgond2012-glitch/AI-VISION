@@ -1,4 +1,5 @@
 import base64
+import inspect
 import subprocess
 import sys
 import threading
@@ -7,6 +8,7 @@ from datetime import datetime
 
 from flask import jsonify
 
+from ai_engine.brain import BrainAnalyzer, ResponseEvaluator, clear_session_state
 from ai_engine.intelligence_core import IntelligenceRouter
 from ai_engine.intent_router import decide, remove_command_words
 from ai_engine.llm_service import (
@@ -65,6 +67,24 @@ def media_error(message, status_code=503):
         "reply": message,
         "_http_status": status_code,
     }
+
+
+def maybe_generate_educational_image(brain_plan):
+    """Generate an educational illustration when BrainPlan requests one and an engine is configured."""
+    if not brain_plan or not getattr(brain_plan, "needs_image", False) or not getattr(brain_plan, "image_prompt", None):
+        return None, None
+    try:
+        status = resolve_main_attr("check_image_engine", check_image_engine)()
+        if not status.get("configured", status.get("available", False)):
+            return None, None
+        raw_bytes = resolve_main_attr("generate_image", generate_image)(brain_plan.image_prompt)
+        if raw_bytes:
+            data_url = "data:image/png;base64," + base64.b64encode(raw_bytes).decode()
+            caption = f"Visual illustration: {brain_plan.topic}" if brain_plan.topic else "Visual illustration"
+            return data_url, caption
+    except Exception as exc:
+        print("Educational image generation skipped:", type(exc).__name__)
+    return None, None
 
 
 def chat_response(result):
@@ -126,6 +146,7 @@ def process_chat_message(
     task_mode=None,
     deep_thinking=False,
     tone=None,
+    response_mode=None,
 ):
     """Route an incoming chat or live prompt across Vision's tools and AI services."""
     ask_groq_fn = resolve_main_attr("ask_groq", ask_groq)
@@ -250,6 +271,7 @@ def process_chat_message(
         return {"reply": "\n\n".join(sections)}
     if command == "CLEAR":
         clear_user_memory(session_id)
+        clear_session_state(session_id)
         return {"reply": "Theek hai, maine aapki saved details aur learning notes clear kar diye."}
 
     action = decide(user)
@@ -348,8 +370,32 @@ def process_chat_message(
         has_visual_media=bool(image_attachments),
         deep_thinking=bool(deep_thinking),
     )
-    return {
-        "reply": ask_groq_fn(user, session_id, **request_options),
+    brain_plan = BrainAnalyzer.analyze(
+        prompt=user,
+        session_id=session_id,
+        requested_mode=response_mode,
+        legacy_task_mode=task_mode,
+        deep_thinking=bool(deep_thinking),
+        concise_response=bool(concise_response),
+    )
+    try:
+        sig = inspect.signature(ask_groq_fn)
+        if "response_mode" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            if response_mode:
+                request_options["response_mode"] = response_mode
+        if "brain_plan" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            request_options["brain_plan"] = brain_plan
+    except (TypeError, ValueError):
+        pass
+
+    reply_text = ask_groq_fn(user, session_id, **request_options)
+    image_data_url, image_caption = maybe_generate_educational_image(brain_plan)
+    payload = {
+        "reply": reply_text,
         "routing": {
             "agent_id": routing.agent.id,
             "agent_name": routing.agent.name,
@@ -357,4 +403,9 @@ def process_chat_message(
             "deep_thinking": routing.use_deep_thinking,
             "rationale": routing.rationale,
         },
+        "brain": ResponseEvaluator.evaluate(reply_text, brain_plan),
     }
+    if image_data_url:
+        payload["image"] = image_data_url
+        payload["image_caption"] = image_caption
+    return payload

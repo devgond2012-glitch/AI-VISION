@@ -962,6 +962,16 @@
             <select class="model-select" id="agent-select" aria-label="AI Agent" onchange="setAgent(this.value)">
               <option value="auto">✦ Auto Orchestrator</option>
             </select>
+            <select class="model-select" id="response-mode-select" aria-label="Brain Response Mode" onchange="setResponseMode(this.value)">
+              <option value="AUTO">Brain: Auto</option>
+              <option value="QUICK_ANSWER">Brain: Quick Answer</option>
+              <option value="DEEP_EXPLANATION">Brain: Deep Explain</option>
+              <option value="VISUAL_LEARNING">Brain: Visual 3D/Diagram</option>
+              <option value="TUTOR_MODE">Brain: Tutor</option>
+              <option value="TECHNICAL_MODE">Brain: Technical</option>
+              <option value="RESEARCH_MODE">Brain: Research</option>
+              <option value="PRACTICAL_MODE">Brain: Practical</option>
+            </select>
             <select class="model-select" id="mode-select" aria-label="Execution Mode" onchange="setTaskMode(this.value)">
               <option value="STANDARD">Mode: Standard</option>
               <option value="REASONING">Mode: Reasoning</option>
@@ -1050,6 +1060,8 @@
   </script>
   <script src="{{ url_for('static', filename='js/AIStateContext.js', v='2') }}"></script>
   <script src="{{ url_for('static', filename='js/HolographicEarth.js', v='5') }}"></script>
+  <script src="{{ url_for('static', filename='js/vision-3d-engine.js', v='1') }}"></script>
+  <script src="{{ url_for('static', filename='js/vision-rich-renderer.js', v='1') }}"></script>
   <script src="{{ url_for('static', filename='js/module-app.js', v='2') }}"></script>
   <script>
     let voiceEnabled = localStorage.getItem("vision_voice_enabled") !== "false";
@@ -2338,6 +2350,7 @@
           };
           if (selectedAgent && selectedAgent !== "auto") streamPayload.agent_id = selectedAgent;
           if (selectedTaskMode && selectedTaskMode !== "STANDARD") streamPayload.task_mode = selectedTaskMode;
+          if (selectedResponseMode && selectedResponseMode !== "AUTO") streamPayload.response_mode = selectedResponseMode;
           if (deepThinkingEnabled) streamPayload.deep_thinking = true;
           if (selectedTone && selectedTone !== "PROFESSIONAL") streamPayload.tone = selectedTone;
 
@@ -2355,6 +2368,9 @@
             const replyContent = appendMessage("bot", "");
             let streamText = "";
             let streamRouting = null;
+            let streamBrain = null;
+            let streamImage = null;
+            let streamImageCaption = "";
             let rafPending = false;
             const scheduleRender = () => {
               if (rafPending) return;
@@ -2381,8 +2397,9 @@
                 if (!line.startsWith("data: ")) continue;
                 let evt;
                 try { evt = JSON.parse(line.slice(6)); } catch { continue; }
-                if (evt.type === "meta" && evt.routing) {
-                  streamRouting = evt.routing;
+                if (evt.type === "meta") {
+                  if (evt.routing) streamRouting = evt.routing;
+                  if (evt.brain) streamBrain = evt.brain;
                 } else if (evt.type === "chunk" && evt.text) {
                   streamText += evt.text;
                   scheduleRender();
@@ -2391,6 +2408,10 @@
                 } else if (evt.type === "done") {
                   streamText = evt.reply || streamText;
                   if (evt.routing) streamRouting = evt.routing;
+                  if (evt.brain) streamBrain = evt.brain;
+                } else if (evt.type === "media" && evt.image) {
+                  streamImage = evt.image;
+                  streamImageCaption = evt.caption || "Visual illustration";
                 } else if (evt.type === "complete" && evt.payload) {
                   completePayload = evt.payload;
                 }
@@ -2424,11 +2445,19 @@
             }
 
             renderMarkdown(replyContent, streamText);
+            if (streamImage) {
+              appendInlineImageCard(replyContent, streamImage, streamImageCaption);
+            }
+            if (window.VisionRichRenderer) {
+              await window.VisionRichRenderer.enhanceContainer(replyContent, streamBrain);
+            }
             setBotResponseCopyState(replyContent, streamText, true);
-            if (streamRouting && streamRouting.agent_name) {
+            if ((streamRouting && streamRouting.agent_name) || (streamBrain && streamBrain.response_mode)) {
               const badge = document.createElement("div");
               badge.className = "routing-meta-badge";
-              badge.textContent = `${streamRouting.agent_name} · ${streamRouting.task_mode}${streamRouting.deep_thinking ? " · Deep Think" : ""}`;
+              const brainPart = streamBrain ? `${streamBrain.response_mode.replace(/_/g, " ")}${streamBrain.topic ? " · " + streamBrain.topic : ""}` : "";
+              const agentPart = streamRouting && streamRouting.agent_name ? `${streamRouting.agent_name}` : "";
+              badge.textContent = [brainPart, agentPart, streamRouting && streamRouting.deep_thinking ? "Deep Think" : ""].filter(Boolean).join(" · ");
               replyContent.appendChild(badge);
             }
             refreshContextInspector();
@@ -2449,6 +2478,7 @@
           body.append("model", selectedModel);
           if (selectedAgent && selectedAgent !== "auto") body.append("agent_id", selectedAgent);
           if (selectedTaskMode && selectedTaskMode !== "STANDARD") body.append("task_mode", selectedTaskMode);
+          if (selectedResponseMode && selectedResponseMode !== "AUTO") body.append("response_mode", selectedResponseMode);
           if (deepThinkingEnabled) body.append("deep_thinking", "true");
           if (selectedTone && selectedTone !== "PROFESSIONAL") body.append("tone", selectedTone);
           attachments.forEach(file => body.append("files", file, file.name));
@@ -2463,6 +2493,7 @@
           };
           if (selectedAgent && selectedAgent !== "auto") payload.agent_id = selectedAgent;
           if (selectedTaskMode && selectedTaskMode !== "STANDARD") payload.task_mode = selectedTaskMode;
+          if (selectedResponseMode && selectedResponseMode !== "AUTO") payload.response_mode = selectedResponseMode;
           if (deepThinkingEnabled) payload.deep_thinking = true;
           if (selectedTone && selectedTone !== "PROFESSIONAL") payload.tone = selectedTone;
           body = JSON.stringify(payload);
@@ -2499,7 +2530,7 @@
           return;
         }
 
-        if (data.image) {
+        if (data.image && !data.reply) {
           appendMessage("bot", data.image, true);
           saveChatMessage(historyMessage, "Image generated");
           if (voiceEnabled) speakText("Image generated successfully.");
@@ -2508,10 +2539,18 @@
 
         if (data.reply) {
           const replyMessage = appendMessage("bot", `Vision: ${data.reply}`);
-          if (data.routing && data.routing.agent_name) {
+          if (data.image) {
+            appendInlineImageCard(replyMessage, data.image, data.image_caption || "Visual illustration");
+          }
+          if (window.VisionRichRenderer) {
+            await window.VisionRichRenderer.enhanceContainer(replyMessage, data.brain || null);
+          }
+          if ((data.routing && data.routing.agent_name) || (data.brain && data.brain.response_mode)) {
             const badge = document.createElement("div");
             badge.className = "routing-meta-badge";
-            badge.textContent = `${data.routing.agent_name} · ${data.routing.task_mode}${data.routing.deep_thinking ? " · Deep Think" : ""}`;
+            const brainPart = data.brain ? `${data.brain.response_mode.replace(/_/g, " ")}${data.brain.topic ? " · " + data.brain.topic : ""}` : "";
+            const agentPart = data.routing && data.routing.agent_name ? `${data.routing.agent_name}` : "";
+            badge.textContent = [brainPart, agentPart, data.routing && data.routing.deep_thinking ? "Deep Think" : ""].filter(Boolean).join(" · ");
             replyMessage.appendChild(document.createElement("br"));
             replyMessage.appendChild(badge);
           }
@@ -3655,6 +3694,7 @@ function cleanTextForSpeech(text) {
 
     let selectedAgent = localStorage.getItem("vision_agent_id") || "auto";
     let selectedTaskMode = localStorage.getItem("vision_task_mode") || "STANDARD";
+    let selectedResponseMode = localStorage.getItem("vision_response_mode") || "AUTO";
     let selectedTone = localStorage.getItem("vision_tone") || "PROFESSIONAL";
     let deepThinkingEnabled = localStorage.getItem("vision_deep_thinking") === "true";
 
@@ -3667,6 +3707,8 @@ function cleanTextForSpeech(text) {
         const el = document.getElementById(id);
         if (el) el.value = selectedTaskMode;
       });
+      const rmEl = document.getElementById("response-mode-select");
+      if (rmEl) rmEl.value = selectedResponseMode;
       ["tone-select", "settings-tone"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = selectedTone;
@@ -3687,11 +3729,34 @@ function cleanTextForSpeech(text) {
       refreshContextInspector();
     }
 
+    function appendInlineImageCard(container, imageSrc, captionText) {
+      if (!container || !imageSrc) return;
+      const card = document.createElement("figure");
+      card.className = "vision-inline-image-card";
+      const img = document.createElement("img");
+      img.src = imageSrc;
+      img.alt = captionText || "Visual explanation";
+      img.loading = "lazy";
+      card.appendChild(img);
+      if (captionText) {
+        const cap = document.createElement("figcaption");
+        cap.textContent = captionText;
+        card.appendChild(cap);
+      }
+      container.appendChild(card);
+    }
+
     function setTaskMode(value) {
       selectedTaskMode = value || "STANDARD";
       localStorage.setItem("vision_task_mode", selectedTaskMode);
       syncIntelligenceControls();
       refreshContextInspector();
+    }
+
+    function setResponseMode(value) {
+      selectedResponseMode = value || "AUTO";
+      localStorage.setItem("vision_response_mode", selectedResponseMode);
+      syncIntelligenceControls();
     }
 
     function setTone(value) {

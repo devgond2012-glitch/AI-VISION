@@ -17,6 +17,11 @@ from core.memory_store import (
     learned_prompt,
     profile_prompt,
 )
+from ai_engine.brain import (
+    BrainAnalyzer,
+    ResponseEvaluator,
+    build_brain_directive,
+)
 from ai_engine.intelligence_core import (
     IntelligenceRouter,
     build_orchestration_directive,
@@ -237,6 +242,8 @@ def ask_groq(
     task_mode="STANDARD",
     deep_thinking=False,
     tone=None,
+    response_mode="AUTO",
+    brain_plan=None,
 ):
     image_attachments = image_attachments or []
     configured = get_configured_providers()
@@ -317,6 +324,20 @@ def ask_groq(
             selected_task_mode="STANDARD",
             has_visual_media=bool(image_attachments),
         )
+    if brain_plan is None:
+        brain_plan = BrainAnalyzer.analyze(
+            prompt=prompt,
+            session_id=session_id,
+            requested_mode=response_mode,
+            legacy_task_mode=task_mode,
+            deep_thinking=bool(deep_thinking),
+            concise_response=bool(concise_response or voice_mode),
+        )
+    if not voice_mode and not concise_response:
+        messages.insert(1, {
+            "role": "system",
+            "content": build_brain_directive(brain_plan),
+        })
     context_plan = build_context_plan(
         prompt=prompt,
         full_history=get_history(session_id) if include_history else [],
@@ -431,6 +452,8 @@ def stream_ask_groq(
     task_mode="STANDARD",
     deep_thinking=False,
     tone=None,
+    response_mode="AUTO",
+    brain_plan=None,
 ):
     """Stream tokens from the configured AI provider and yield SSE event dicts."""
     image_attachments = image_attachments or []
@@ -503,6 +526,20 @@ def stream_ask_groq(
             "role": "system",
             "content": build_orchestration_directive(routing_decision, tone_id=tone),
         })
+    if brain_plan is None:
+        brain_plan = BrainAnalyzer.analyze(
+            prompt=prompt,
+            session_id=session_id,
+            requested_mode=response_mode,
+            legacy_task_mode=task_mode,
+            deep_thinking=bool(deep_thinking),
+            concise_response=bool(concise_response or voice_mode),
+        )
+    if not voice_mode and not concise_response:
+        messages.insert(1, {
+            "role": "system",
+            "content": build_brain_directive(brain_plan),
+        })
     context_plan = build_context_plan(
         prompt=prompt,
         full_history=get_history(session_id) if include_history else [],
@@ -535,14 +572,27 @@ def stream_ask_groq(
             chunks_acc.append(delta)
             yield {"type": "chunk", "text": delta}
     except Exception as exc:
-        print(f"{_provider_name(model_provider)} stream error:", type(exc).__name__)
+        print(f"{_provider_name(model_provider)} stream error: {type(exc).__name__}: {str(exc)[:1500]}")
+        status_code = getattr(exc, "status_code", None)
+        response = getattr(exc, "response", None)
+        if status_code is None and response is not None:
+            status_code = getattr(response, "status_code", None)
+        if status_code is not None:
+            print(f"[VISION DEBUG] {_provider_name(model_provider)} HTTP status: {status_code}")
+
         if not chunks_acc and not use_gemini and configured.get("gemini"):
             try:
                 for delta in stream_gemini_messages(messages, image_attachments=image_attachments, max_tokens=token_limit):
                     chunks_acc.append(delta)
                     yield {"type": "chunk", "text": delta}
             except Exception as fb_exc:
-                print("Gemini stream fallback error:", type(fb_exc).__name__)
+                print(f"Gemini stream fallback error: {type(fb_exc).__name__}: {str(fb_exc)[:1500]}")
+                fb_status_code = getattr(fb_exc, "status_code", None)
+                fb_response = getattr(fb_exc, "response", None)
+                if fb_status_code is None and fb_response is not None:
+                    fb_status_code = getattr(fb_response, "status_code", None)
+                if fb_status_code is not None:
+                    print(f"[VISION DEBUG] Gemini fallback HTTP status: {fb_status_code}")
         if not chunks_acc:
             yield {"type": "error", "error": _provider_unavailable_reply(model_provider)}
             return
@@ -572,4 +622,5 @@ def stream_ask_groq(
             "deep_thinking": routing_decision.use_deep_thinking,
             "rationale": routing_decision.rationale,
         },
+        "brain": ResponseEvaluator.evaluate(reply, brain_plan, sources=sources),
     }

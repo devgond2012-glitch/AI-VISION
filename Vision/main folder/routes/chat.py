@@ -2,7 +2,12 @@ import json
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
-from ai_engine.chat_orchestrator import chat_response, process_chat_message
+from ai_engine.brain import BrainAnalyzer, clear_session_state
+from ai_engine.chat_orchestrator import (
+    chat_response,
+    maybe_generate_educational_image,
+    process_chat_message,
+)
 from ai_engine.intelligence_core import IntelligenceRouter
 from ai_engine.intent_router import decide
 from ai_engine.llm_service import stream_ask_groq
@@ -26,6 +31,7 @@ def clear_conversation_route():
     data = request.get_json(silent=True) or {}
     session_id = str(data.get("session_id", "default")).strip() or "default"
     clear_conversation(session_id)
+    clear_session_state(session_id)
     return jsonify({"success": True})
 
 
@@ -176,6 +182,9 @@ def chat():
     tone = data.get("tone")
     if isinstance(tone, str) and tone.strip() and tone.strip().upper() != "PROFESSIONAL":
         options["tone"] = tone.strip().upper()
+    response_mode = data.get("response_mode")
+    if isinstance(response_mode, str) and response_mode.strip() and response_mode.strip().upper() != "AUTO":
+        options["response_mode"] = response_mode.strip().upper()
 
     result = resolve_main_attr("process_chat_message", process_chat_message)(
         user,
@@ -206,6 +215,7 @@ def chat_stream():
     task_mode = str(data.get("task_mode", "STANDARD") or "STANDARD").strip().upper()
     deep_thinking = data.get("deep_thinking") is True
     tone = str(data.get("tone", "") or "").strip().upper() or None
+    response_mode = str(data.get("response_mode", "AUTO") or "AUTO").strip().upper()
 
     action = decide(user)
     is_special_command = (
@@ -230,6 +240,8 @@ def chat_stream():
                 options["deep_thinking"] = True
             if tone and tone != "PROFESSIONAL":
                 options["tone"] = tone
+            if response_mode and response_mode != "AUTO":
+                options["response_mode"] = response_mode
             result = resolve_main_attr("process_chat_message", process_chat_message)(
                 user, session_id, **options
             )
@@ -242,7 +254,15 @@ def chat_stream():
             selected_task_mode=task_mode,
             deep_thinking=deep_thinking,
         )
-        yield f"data: {json.dumps({'type': 'meta', 'routing': {'agent_id': routing.agent.id, 'agent_name': routing.agent.name, 'task_mode': routing.effective_task_mode, 'deep_thinking': routing.use_deep_thinking}})}\n\n"
+        brain_plan = BrainAnalyzer.analyze(
+            prompt=user,
+            session_id=session_id,
+            requested_mode=response_mode,
+            legacy_task_mode=task_mode,
+            deep_thinking=deep_thinking,
+            concise_response=concise_response,
+        )
+        yield f"data: {json.dumps({'type': 'meta', 'routing': {'agent_id': routing.agent.id, 'agent_name': routing.agent.name, 'task_mode': routing.effective_task_mode, 'deep_thinking': routing.use_deep_thinking}, 'brain': brain_plan.to_meta_dict()})}\n\n"
 
         for event in stream_ask_groq(
             user,
@@ -255,8 +275,15 @@ def chat_stream():
             task_mode=task_mode,
             deep_thinking=deep_thinking,
             tone=tone,
+            response_mode=response_mode,
+            brain_plan=brain_plan,
         ):
             yield f"data: {json.dumps(event)}\n\n"
+
+        if brain_plan.needs_image:
+            image_data_url, image_caption = maybe_generate_educational_image(brain_plan)
+            if image_data_url:
+                yield f"data: {json.dumps({'type': 'media', 'image': image_data_url, 'caption': image_caption})}\n\n"
 
     return Response(
         stream_with_context(generate_sse()),
