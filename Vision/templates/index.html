@@ -650,6 +650,19 @@
       max-width: 560px; height: max-content; padding: 22px;
     }
     #settings-panel.open { display: block; animation: fadeIn .2s ease-out; }
+    .module-settings #settings-panel {
+      position: relative;
+      inset: auto;
+      z-index: 1;
+      max-width: 680px;
+      margin: 14px 0;
+    }
+    .settings-panel-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
     #settings-panel h2 { margin: 0 0 7px; color: #19dcff; }
     #settings-panel p { margin: 0 0 18px; color: #8db4d4; font-size: 12px; }
     .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid rgba(0, 161, 255, .2); color: #d7efff; font-size: 13px; }
@@ -986,8 +999,13 @@
         </form>
         <div id="settings-panel-placeholder"></div>
         <section id="settings-panel" aria-label="Vision settings">
-          <h2>Assistant Settings</h2>
-          <p>Choose how Vision responds. Changes are saved on this device.</p>
+          <div class="settings-panel-header">
+            <div>
+              <h2>Assistant Settings</h2>
+              <p>Choose how Vision responds. Changes are saved on this device.</p>
+            </div>
+            <button type="button" class="composer-toggle" onclick="toggleAssistantSettings(false)" aria-label="Close Assistant Settings">✕</button>
+          </div>
           <div class="settings-row"><span>Spoken replies</span><button type="button" class="composer-toggle" onclick="toggleVoice()">♬ Voice ON</button></div>
           <div class="settings-row"><span>Automatic web search</span><button type="button" class="composer-toggle" onclick="togglePreference('search')">◎ Auto-Search ON</button></div>
           <div class="settings-row"><span>Personal memory</span><button type="button" class="composer-toggle" onclick="togglePreference('memory')">◉ Memory ON</button></div>
@@ -2072,6 +2090,11 @@
         const heading = document.createElement("header");
         heading.className = "module-heading";
         heading.innerHTML = '<div><span class="module-eyebrow">PREFERENCES</span><h1>Settings</h1><p>Manage voice, search, memory, privacy, permissions, and motion preferences. Secret API keys remain on the server and are not displayed here.</p></div>';
+        const assistantBar = document.createElement("section");
+        assistantBar.className = "module-card";
+        assistantBar.innerHTML = `<h2>Assistant Preferences</h2>
+          <p>Configure spoken replies, auto-search, memory, AI provider, agent, mode, tone, and deep thinking.</p>
+          <div class="module-row"><button type="button" class="module-button" id="toggle-assistant-settings-btn" aria-expanded="false" onclick="toggleAssistantSettings()">⚙ Open Assistant Settings</button></div>`;
         const privacy = document.createElement("section");
         privacy.className = "module-card settings-extra";
         privacy.innerHTML = `<h2>Privacy &amp; permissions</h2>
@@ -2083,8 +2106,8 @@
           <p class="module-status">The dashboard respects this setting and the operating-system reduced-motion preference.</p>
           <h2 style="margin-top:22px">AI provider configuration</h2>
           <p>Choose an available provider above. Configure secret provider keys in the server-side <code>.env.local</code>; keys are never sent to or displayed in the browser.</p>`;
-        moduleContent.append(heading, settingsPanel, privacy);
-        settingsPanel.classList.add("open");
+        moduleContent.append(heading, assistantBar, settingsPanel, privacy);
+        settingsPanel.classList.remove("open");
       } else {
         document.getElementById("settings-panel-placeholder").appendChild(settingsPanel);
         settingsPanel.classList.remove("open");
@@ -3744,6 +3767,18 @@ function cleanTextForSpeech(text) {
         card.appendChild(cap);
       }
       container.appendChild(card);
+    }
+
+    function toggleAssistantSettings(forceOpen) {
+      const panel = document.getElementById("settings-panel");
+      if (!panel) return;
+      const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : !panel.classList.contains("open");
+      panel.classList.toggle("open", shouldOpen);
+      const btn = document.getElementById("toggle-assistant-settings-btn");
+      if (btn) {
+        btn.setAttribute("aria-expanded", String(shouldOpen));
+        btn.textContent = shouldOpen ? "✕ Close Assistant Settings" : "⚙ Open Assistant Settings";
+      }
     }
 
     function setTaskMode(value) {

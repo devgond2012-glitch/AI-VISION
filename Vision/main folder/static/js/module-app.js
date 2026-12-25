@@ -1331,7 +1331,7 @@
           </section>
         </div>`;
       target.querySelector(".settings-placeholder").replaceWith(settingsPanel);
-      settingsPanel.classList.add("open");
+      settingsPanel.classList.remove("open");
       loadProviderHealth();
     } else if (route === "house-price") {
       target.innerHTML = `${heading("House Price", "Run a prediction using the existing local machine-learning model.", "LOCAL MODEL")}
