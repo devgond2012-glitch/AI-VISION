@@ -76,6 +76,10 @@ class HandGestureCursorController:
         self._confidence = 0.0
         self._assigned_command = "none"
         self._execution_status = "Idle"
+        self._feedback_label = "Idle"
+        self._pinch_state = "IDLE"
+        self._click_count = 0
+        self._last_click_flash_until = 0.0
         self._latency_ms = 0.0
         self._error: Optional[str] = None
         self._fps = 0.0
@@ -119,6 +123,11 @@ class HandGestureCursorController:
                 "confidence": self._confidence,
                 "assigned_command": self._assigned_command,
                 "execution_status": self._execution_status,
+                "feedback_label": self._feedback_label,
+                "pinch_state": self._pinch_state,
+                "click_count": self._click_count,
+                "pinch_activate_ratio": self._state_machine.pinch_activate_ratio,
+                "pinch_release_ratio": self._state_machine.pinch_release_ratio,
                 "latency_ms": round(self._latency_ms, 1),
                 "cursor_x": self._cursor_x,
                 "cursor_y": self._cursor_y,
@@ -143,6 +152,9 @@ class HandGestureCursorController:
         sensitivity: Optional[float] = None,
         smoothing: Optional[float] = None,
         gestures_enabled: Optional[bool] = None,
+        pinch_activate_ratio: Optional[float] = None,
+        pinch_release_ratio: Optional[float] = None,
+        pinch_cooldown: Optional[float] = None,
     ) -> dict:
         with self._lock:
             if sensitivity is not None:
@@ -151,6 +163,11 @@ class HandGestureCursorController:
                 self._smoothing = max(0.05, min(0.9, float(smoothing)))
             if gestures_enabled is not None:
                 self._gestures_enabled = bool(gestures_enabled)
+            self._state_machine.configure_pinch(
+                activate_ratio=pinch_activate_ratio,
+                release_ratio=pinch_release_ratio,
+                cooldown=pinch_cooldown,
+            )
         return self.get_status()
 
     def calibrate(self) -> dict:
@@ -321,9 +338,13 @@ class HandGestureCursorController:
                     self._smooth_x = target_x
                     self._smooth_y = target_y
                 else:
+                    dx = target_x - self._smooth_x
+                    dy = target_y - self._smooth_y
+                    if (dx * dx + dy * dy) < 4.0:
+                        return f"Executed: Cursor -> ({self._cursor_x}, {self._cursor_y})"
                     alpha = max(0.05, min(0.95, 1.0 - smooth))
-                    self._smooth_x += alpha * (target_x - self._smooth_x)
-                    self._smooth_y += alpha * (target_y - self._smooth_y)
+                    self._smooth_x += alpha * dx
+                    self._smooth_y += alpha * dy
                 ix = int(round(self._smooth_x))
                 iy = int(round(self._smooth_y))
                 self._cursor_x = ix
@@ -337,11 +358,21 @@ class HandGestureCursorController:
         if command == "click":
             computer_control.clear_stop()
             res = computer_control.click_at(cx, cy, button="left", clicks=1)
+            if res.ok:
+                with self._lock:
+                    self._click_count += 1
+                    self._last_click_flash_until = time.monotonic() + 0.35
+                logger.info("Gesture click executed at (%d, %d)", cx, cy)
             return f"Executed: {res.detail}" if res.ok else f"Failed: {res.detail}"
 
         if command == "double_click":
             computer_control.clear_stop()
             res = computer_control.click_at(cx, cy, button="left", clicks=2)
+            if res.ok:
+                with self._lock:
+                    self._click_count += 1
+                    self._last_click_flash_until = time.monotonic() + 0.35
+                logger.info("Gesture double-click executed at (%d, %d)", cx, cy)
             return f"Executed: Double click at ({cx}, {cy})" if res.ok else f"Failed: {res.detail}"
 
         if command == "scroll":
@@ -380,6 +411,7 @@ class HandGestureCursorController:
         last_ts_ms = 0
         frame_counter = 0
         fps_start = time.perf_counter()
+        consecutive_read_failures = 0
 
         try:
             while True:
@@ -395,8 +427,16 @@ class HandGestureCursorController:
 
                 ok, frame = cap.read()
                 if not ok or frame is None:
+                    consecutive_read_failures += 1
+                    if consecutive_read_failures >= 30:
+                        with self._lock:
+                            self._error = "Webcam disconnected or stopped sending frames."
+                            self._execution_status = "Camera disconnected"
+                            self._feedback_label = "Camera Disconnected"
+                        break
                     time.sleep(0.015)
                     continue
+                consecutive_read_failures = 0
 
                 frame = cv2.flip(frame, 1)
                 # Lightweight dim-lighting compensation
@@ -443,13 +483,31 @@ class HandGestureCursorController:
                         self._confidence = conf
                         self._assigned_command = cmd
                         self._execution_status = exec_status
+                        self._pinch_state = self._state_machine.pinch_state
+                        if self._paused:
+                            self._feedback_label = "Paused (Open Palm to resume)"
+                        elif time.monotonic() < self._last_click_flash_until:
+                            self._feedback_label = "Click Triggered"
+                        elif rec_gesture in ("PINCH", "DOUBLE_PINCH") or self._pinch_state in ("PINCH_CANDIDATE", "PINCHED"):
+                            self._feedback_label = "Pinch Detected"
+                        elif rec_gesture == "INDEX_FINGER" or cmd == "cursor_move":
+                            self._feedback_label = "Cursor Active"
+                        else:
+                            self._feedback_label = "Hand Detected"
 
                     if need_jpeg:
                         h, w, _ = frame.shape
                         for lm in landmarks:
                             cv2.circle(frame, (int(lm.x * w), int(lm.y * h)), 3, (255, 220, 40), -1)
                         tip = landmarks[8]
-                        cv2.circle(frame, (int(tip.x * w), int(tip.y * h)), 8, (20, 255, 180), 2)
+                        thumb_tip = landmarks[4]
+                        tx, ty = int(thumb_tip.x * w), int(thumb_tip.y * h)
+                        ix_px, iy_px = int(tip.x * w), int(tip.y * h)
+                        is_pinch_visual = self._state_machine.pinch_state in ("PINCH_CANDIDATE", "PINCHED")
+                        cv2.line(frame, (tx, ty), (ix_px, iy_px), (20, 255, 120) if is_pinch_visual else (120, 180, 255), 2)
+                        cv2.circle(frame, (ix_px, iy_px), 9 if is_pinch_visual else 7, (20, 255, 120) if is_pinch_visual else (20, 255, 180), 2)
+                        if time.monotonic() < self._last_click_flash_until:
+                            cv2.circle(frame, ((tx + ix_px) // 2, (ty + iy_px) // 2), 18, (0, 255, 255), 3)
                 else:
                     self._state_machine.reset()
                     with self._lock:
@@ -460,13 +518,15 @@ class HandGestureCursorController:
                         self._confidence = 0.0
                         self._assigned_command = "none"
                         self._execution_status = "Tracking lost"
+                        self._pinch_state = "IDLE"
+                        self._feedback_label = "Tracking Lost"
 
                 if need_jpeg:
                     with self._lock:
                         label = (
-                            f"{self._recognized_gesture} ({int(self._confidence * 100)}%) -> {self._assigned_command}"
+                            f"{self._feedback_label} | {self._recognized_gesture} ({int(self._confidence * 100)}%)"
                             if detected
-                            else "TRACKING LOST"
+                            else "Tracking Lost"
                         )
                     cv2.putText(
                         frame,

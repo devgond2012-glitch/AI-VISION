@@ -214,6 +214,61 @@ class GestureSystemTests(unittest.TestCase):
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self.assertLess(elapsed_ms, 250.0, f"1000 classifications took {elapsed_ms:.1f}ms")
 
+    # 6. Index-Only Pinch, Continuous Hold, Hysteresis, Release & Distance Normalization
+    def test_index_only_pinch_triggers_single_click_and_requires_release(self):
+        sm = GestureStateMachine(stability_frames=3, pinch_stability_frames=2, pinch_cooldown=0.30)
+        index_cursor = _make_hand(False, "up", True, False, False, False)
+        index_only_pinch = _make_hand(False, "up", True, False, False, False, pinch=True)
+
+        # Move cursor first with index finger
+        obs, trig = sm.update(index_cursor, now=1.00)
+        self.assertEqual(obs.gesture, "INDEX_FINGER")
+        self.assertEqual(trig, "INDEX_FINGER")
+
+        # Frame 1 of pinch -> PINCH_CANDIDATE (no click yet)
+        obs1, trig1 = sm.update(index_only_pinch, now=1.03)
+        self.assertEqual(obs1.gesture, "PINCH")
+        self.assertEqual(sm.pinch_state, "PINCH_CANDIDATE")
+        self.assertIsNone(trig1)
+
+        # Frame 2 of pinch -> PINCHED -> triggers exactly 1 click!
+        obs2, trig2 = sm.update(index_only_pinch, now=1.06)
+        self.assertEqual(obs2.gesture, "PINCH")
+        self.assertEqual(sm.pinch_state, "PINCHED")
+        self.assertEqual(trig2, "PINCH")
+
+        # Holding pinch for 10 more frames -> NO repeated clicks!
+        for k in range(10):
+            _, trig_hold = sm.update(index_only_pinch, now=1.10 + k * 0.03)
+            self.assertIsNone(trig_hold)
+
+        # Release fingers -> returns to INDEX_FINGER / IDLE
+        obs_rel, _ = sm.update(index_cursor, now=1.60)
+        self.assertEqual(obs_rel.gesture, "INDEX_FINGER")
+
+        # Pinch again after cooldown -> triggers 2nd click!
+        sm.update(index_only_pinch, now=2.10)
+        _, trig_second = sm.update(index_only_pinch, now=2.13)
+        self.assertEqual(trig_second, "PINCH")
+
+    def test_pinch_normalized_across_camera_distances_and_click_execution(self):
+        sm = GestureStateMachine(stability_frames=3, pinch_stability_frames=2)
+        base_pinch = _make_hand(False, "up", True, False, False, False, pinch=True)
+        for scale in (0.5, 1.0, 1.8):
+            sm.reset()
+            scaled = [_Lm(p.x * scale, p.y * scale, p.z) for p in base_pinch]
+            sm.update(scaled, now=5.00)
+            obs, trig = sm.update(scaled, now=5.03)
+            self.assertEqual(obs.gesture, "PINCH")
+            self.assertEqual(trig, "PINCH")
+
+        ctrl = HandGestureCursorController()
+        with patch.object(computer_control, "click_at", return_value=computer_control.ActionResult(True, "click", "Clicked left button", verified=True)) as mock_click:
+            status = ctrl._execute_command("click", base_pinch, 1920, 1080)
+            mock_click.assert_called_once()
+            self.assertIn("Executed:", status)
+            self.assertEqual(ctrl.get_status()["click_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

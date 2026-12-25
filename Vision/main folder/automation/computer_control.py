@@ -151,10 +151,12 @@ def click_at(x: Optional[int] = None, y: Optional[int] = None, button: str = "le
         return ActionResult(False, "click", "pyautogui is not available.")
     try:
         if x is not None and y is not None:
-            move_res = move_cursor(x, y)
-            if not move_res.ok:
-                return move_res
-        pyautogui.click(button=button, clicks=clicks)
+            cur_x, cur_y = pyautogui.position()
+            if abs(cur_x - int(x)) > 4 or abs(cur_y - int(y)) > 4:
+                move_res = move_cursor(x, y)
+                if not move_res.ok:
+                    return move_res
+        pyautogui.click(button=button, clicks=clicks, _pause=False)
         cx, cy = pyautogui.position()
         return ActionResult(True, "click", f"Clicked {button} button at ({cx}, {cy}).", verified=True, data={"x": cx, "y": cy})
     except Exception as exc:

@@ -1156,11 +1156,17 @@
           const startBtn = target.querySelector("[data-gesture-start]");
           const stopBtn = target.querySelector("[data-gesture-stop]");
           const calBtn = target.querySelector("[data-gesture-calibrate]");
-          if (badge) badge.textContent = !st.active ? "Inactive" : st.paused ? "Paused (Open Palm to Resume)" : "Tracking Active";
+          if (badge) {
+            badge.textContent = !st.active
+              ? "Inactive"
+              : st.paused
+                ? "Paused (Open Palm to Resume)"
+                : (st.feedback_label || "Tracking Active");
+          }
           if (handEl) handEl.textContent = st.hand_detected ? `Hand: ${st.handedness || "Detected"}` : "Hand: Tracking Lost";
           if (recEl) recEl.textContent = `Gesture: ${st.recognized_gesture || "NONE"} (${Math.round((st.confidence || 0) * 100)}%)`;
           if (cmdEl) cmdEl.textContent = `Command: ${st.assigned_command || "none"}`;
-          if (execEl) execEl.textContent = `Status: ${st.execution_status || "Idle"}`;
+          if (execEl) execEl.textContent = `Status: ${st.execution_status || "Idle"} · Clicks: ${st.click_count || 0}`;
           if (curEl) curEl.textContent = `Cursor: ${st.cursor_x}, ${st.cursor_y}`;
           if (fpsEl) fpsEl.textContent = `FPS: ${st.fps} · ${st.latency_ms || 0} ms`;
           if (startBtn) startBtn.disabled = Boolean(st.active);
