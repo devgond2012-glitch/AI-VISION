@@ -10,7 +10,7 @@ from automation.gesture_classifier import (
     SUPPORTED_COMMANDS,
     GestureStateMachine,
 )
-from core.config import RESOURCE_DIR
+from core.config import MAIN_DIR, RESOURCE_DIR
 
 logger = logging.getLogger("vision.gesture")
 
@@ -38,7 +38,7 @@ except Exception:
 def _resolve_model_path() -> Optional[Path]:
     candidates = [
         Path(RESOURCE_DIR) / "Gesture tech" / "hand_landmarker.task",
-        Path(__file__).resolve().parent.parent.parent / "Gesture tech" / "hand_landmarker.task",
+        Path(MAIN_DIR).resolve().parent / "Gesture tech" / "hand_landmarker.task",
     ]
     for path in candidates:
         if path.is_file():
