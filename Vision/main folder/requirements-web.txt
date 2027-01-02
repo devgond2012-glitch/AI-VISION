@@ -8,6 +8,7 @@ imageio-ffmpeg>=0.5
 joblib>=1.4
 moviepy>=2.0,<3
 numpy>=1.26
+opencv-python-headless>=4.10
 pandas>=2.2
 Pillow>=10
 psutil>=6

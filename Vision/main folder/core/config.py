@@ -63,8 +63,17 @@ HF_TOKEN = (
 )
 HF_IMAGE_MODEL = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
 TAVILY_KEY = os.getenv("TAVILY_API_KEY")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+_sarvam_key = os.getenv("SARVAM_API_KEY")
+SARVAM_KEY = (
+    _sarvam_key.strip()
+    if _sarvam_key and not _sarvam_key.strip().lower().startswith(("your_", "replace", "<"))
+    else None
+)
+SARVAM_BASE_URL = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai").rstrip("/")
+SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
+SARVAM_TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 AI_MAX_COMPLETION_TOKENS = int(os.getenv("AI_MAX_COMPLETION_TOKENS", "4096"))
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)

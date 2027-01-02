@@ -1,0 +1,17 @@
+# 05 — Module-by-Module Deep Audit
+
+Each discovered module is assessed independently using live code inspection and executed tests.
+
+1. **Home & Navigation (`pages.py`, `index.html`, `HolographicEarth.js`):** Clean visual command center with responsive sidebar. *Weakness:* 3,966-line monolithic `index.html` mixes CSS, markup, and JS.
+2. **Chat (`routes/chat.py`, `chat_orchestrator.py`, `llm_service.py`):** Strong command routing, streaming SSE, history, and Groq/Gemini fallback. *Weakness:* `chat_orchestrator.py` imports across nearly every layer (high coupling).
+3. **Memory (`routes/memory.py`, `core/memory_store.py`):** Thread-safe atomic JSON writes, scopes (`USER_LONG_TERM`, `PROJECT`, `KNOWLEDGE_SOURCE`, `CONVERSATION_TEMP`), search/filter, export JSON, and restored **Clear memory** button. *Weakness:* Global/session keys mixed in a single `memory.json` (774 KB); not multi-user safe.
+4. **Search (`routes/search.py`, `web_search.py`):** Clean Tavily/Gemini search integration. *Weakness:* Depends entirely on external API keys; no server-side result caching.
+5. **Voice (`routes/voice.py`, `sarvam_service.py`, `voice_service.py`, `offline_voice.py`):** Upgraded to 3-tier TTS (**Sarvam Bulbul → Edge TTS → Windows WinRT**) with Hindi/English auto-detect and quota-expiry handling. *Weakness:* Live `SARVAM_API_KEY` and Whisper `base.pt` are external runtime requirements.
+6. **Live Mode (`routes/live.py`, `live_control.py`, `screen_vision.py`, `screen_control.py`):** Two-mode UI (Voice Assistant + Hand Gesture) plus 60s request-id deduplication cache and explicit desktop consent. *Weakness:* Real cursor verification test fails under sandboxed Windows session.
+7. **Gesture (`gesture_classifier.py`, `gesture_cursor.py`, `Vexa.py`):** Real MediaPipe tracking + hysteresis FSM + customizable gesture mapping. *Weakness:* `opencv-python` is not listed in `requirements.txt`.
+8. **Media / Image V3 / Video (`media/`, `creative_engine/`):** Upgraded V3 float32 HDR compositing engine with 10 styles, ACES tone mapping, rippled reflections, quality validation, and honest CPU capability reporting; MoviePy video jobs run in semaphore-bounded background threads. *Weakness:* No GPU diffusion weights on this host.
+9. **PDF & Documents (`pdf_tool.py`, `file_generator.py`, `document_service.py`, `attachment_tool.py`):** Topic-named executive PDF (ASCII + Hindi Pillow), DOCX (`Page X of Y`), and CSV generation plus chunked Q&A. *Weakness:* `file_generator.py` imports private `_` helpers from `pdf_tool.py` (should be extracted to shared `markdown_utils.py`).
+10. **House Price ML (`ml/price_predictor.py`, `ml/train_model.py`):** Self-contained scikit-learn predictor bundled with `House_Data.csv`. *Weakness:* Minor feature disconnected from core AI workflows.
+11. **Intelligence & Settings (`routes/intelligence.py`, `provider_router.py`, `brain.py`, `benchmark_runner.py`, `tool_sandbox.py`):** Good observability (provider cooldowns, health summary, sandbox math guard).
+12. **Desktop (`desktop.py`, `VisionDesktop.spec`):** Clean `pywebview` host with path-traversal-safe PDF Save dialog, consent-gated screen capture, and desktop TTS bridge. *Weakness:* Packaged EXE must be rebuilt to reflect recent changes.
+13. **Companion Mobile (`vision_backend/main.py`, `vision_mobile/`):** Proper FastAPI v2.0.0 with HMAC Bearer auth and SQLite `vision.db`. *Weakness:* Duplicates Groq/Tavily client logic instead of reusing `ai_engine/`.

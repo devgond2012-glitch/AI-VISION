@@ -1,5 +1,6 @@
 import base64
 import inspect
+import os
 import subprocess
 import sys
 import threading
@@ -26,7 +27,7 @@ from automation.workspace_inspector import (
     resolve_workspace_root,
 )
 from core.compat import resolve_main_attr
-from core.config import GEMINI_KEY, GROQ_KEY, RESOURCE_DIR
+from core.config import GEMINI_KEY, GROQ_KEY, RESOURCE_DIR, OUTPUT_DIR
 from core.memory_store import (
     clear_user_memory,
     get_learned_knowledge,
@@ -49,6 +50,9 @@ from media.media_service import (
     video_jobs,
     video_jobs_lock,
 )
+from media.creative_engine.image_engine import CreativeImageEngine
+from media.creative_engine.video_engine import CreativeVideoEngine
+from media.creative_engine.job_manager import create_job, run_job
 from ml.price_predictor import extract_house_details, model, predict_house_price
 
 
@@ -301,48 +305,40 @@ def process_chat_message(
         ]).strip()
         if not prompt:
             return {"reply": "Sir, kis cheez ki image banani hai? Kripya description dein (Example: 'A futuristic sports car on a highway ki photo banao')."}
-        engine_error = image_engine_error()
-        if engine_error:
-            return media_error(engine_error)
-        image_error_cls = resolve_main_attr("ImageGenerationError", ImageGenerationError)
         try:
-            image = resolve_main_attr("generate_image", generate_image)(prompt)
-        except image_error_cls as exc:
+            result = CreativeImageEngine().render(prompt, method="procedural")
+        except Exception as exc:
             error = f"Image generation failed: {exc}"
-            return media_error(error, exc.status_code)
-        if image:
-            return {"image": "data:image/png;base64," + base64.b64encode(image).decode()}
-        error = "Image engine returned no image."
-        return media_error(error, 502)
+            return media_error(error, 422)
+        image_filename = result["filename"]
+        image_path = os.path.join(resolve_main_attr("OUTPUT_DIR", OUTPUT_DIR), image_filename)
+        try:
+            with open(image_path, "rb") as image_file:
+                image_data_url = "data:image/png;base64," + base64.b64encode(
+                    image_file.read()
+                ).decode("ascii")
+        except OSError:
+            image_data_url = result["image_url"]
+        return {
+            "image": image_data_url,
+            "reply": "Local procedural image render complete.",
+            "creative_result": result,
+        }
     if action == "VIDEO":
         topic = remove_command_words(
             user, ["generate video", "create video", "video banao", "video bana do", "shorts"]
         ) or "success and motivation"
-        engine_error = image_engine_error()
-        if engine_error:
-            return media_error(engine_error)
-        gemini_key = resolve_main_attr("GEMINI_KEY", GEMINI_KEY)
-        groq_key = resolve_main_attr("GROQ_KEY", GROQ_KEY)
-        if model_provider == "gemini" and not gemini_key:
-            error = "Gemini is not configured to write the video script. Add GEMINI_API_KEY on the server."
-            return media_error(error)
-        if model_provider == "groq" and not groq_key:
-            error = "Groq is not configured to write the video script. Add GROQ_API_KEY on the server."
-            return media_error(error)
-        job_id = uuid.uuid4().hex
-        with video_jobs_lock:
-            video_jobs[job_id] = {"status": "queued", "topic": topic, "video_url": None, "error": None}
-        threading_mod = resolve_main_attr("threading", threading)
-        video_worker = resolve_main_attr("video_background", video_background)
-        threading_mod.Thread(
-            target=video_worker,
-            args=(topic, job_id, model_provider),
-            daemon=True,
-        ).start()
+        job = create_job("video", topic)
+        engine = CreativeVideoEngine()
+
+        def _render_local_video(_prompt):
+            return engine.render(topic, duration=12.0, fps=24, aspect_ratio="16:9", resolution="720")
+
+        run_job(job["job_id"], "video", {"prompt": topic}, _render_local_video)
         return {
-            "reply": "Video background mein generate ho raha hai.",
-            "job_id": job_id,
-            "status_url": f"/video_status/{job_id}",
+            "reply": "Local procedural video background mein generate ho raha hai.",
+            "job_id": job["job_id"],
+            "status_url": f"/video_status/{job['job_id']}",
         }
 
     request_options = {

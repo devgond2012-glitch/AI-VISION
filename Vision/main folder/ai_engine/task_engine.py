@@ -1,12 +1,17 @@
 import re
 import threading
 from typing import Dict, List, Optional
+import time
 
 from automation import computer_control
 from automation.browser_tool import parse_open_command
+from automation.screen_control import screen_controller
+from automation.screen_vision import capture_screen_context
 
 _task_lock = threading.Lock()
 _active_tasks: Dict[str, dict] = {}
+_pending_screen_lock = threading.Lock()
+_pending_screen_commands: Dict[str, dict] = {}
 
 
 def set_task_state(session_id: str, status: str, steps: List[dict], current_step: str = "") -> None:
@@ -21,6 +26,132 @@ def set_task_state(session_id: str, status: str, steps: List[dict], current_step
 def get_task_state(session_id: str) -> dict:
     with _task_lock:
         return dict(_active_tasks.get(session_id, {"status": "idle", "current_step": "", "steps": []}))
+
+
+def cancel_pending_screen_command(session_id: Optional[str] = None) -> None:
+    with _pending_screen_lock:
+        if session_id is None:
+            _pending_screen_commands.clear()
+        else:
+            _pending_screen_commands.pop(session_id, None)
+
+
+def _pop_pending_screen_command(session_id: str) -> Optional[dict]:
+    with _pending_screen_lock:
+        pending = _pending_screen_commands.pop(session_id, None)
+    if not pending or pending["expires_at"] < time.monotonic():
+        return None
+    return pending
+
+
+def try_execute_screen_workflow(
+    instruction: str,
+    session_id: str = "default",
+    confirmation_received: bool = False,
+) -> dict:
+    """Plan and execute a short consented desktop workflow."""
+    raw = (instruction or "").strip()
+    steps = []
+    computer_control.clear_stop()
+    set_task_state(session_id, "observing", steps, "Capturing desktop")
+    try:
+        context = screen_controller.read_screen()
+    except (PermissionError, RuntimeError, ValueError) as error:
+        set_task_state(session_id, "blocked", [], "")
+        return {
+            "reply": f"Screen control could not start: {error}",
+            "task_report": {"status": "blocked", "steps": [], "verified": False},
+        }
+
+    for step_number in range(5):
+        if computer_control.is_stop_requested():
+            set_task_state(session_id, "stopped", steps, "")
+            return {
+                "reply": "Screen task stopped by the user.",
+                "task_report": {"status": "stopped", "steps": steps, "verified": False},
+            }
+        set_task_state(session_id, "planning", steps, raw)
+        try:
+            plan = screen_controller.plan_next_action(raw, context)
+        except (RuntimeError, ValueError, KeyError) as error:
+            set_task_state(session_id, "failed", steps, "")
+            return {
+                "reply": f"Screen analysis failed: {error}",
+                "task_report": {"status": "failed", "steps": steps, "verified": False},
+            }
+        if plan["status"] == "clarify":
+            set_task_state(session_id, "needs_input", steps, "")
+            return {
+                "reply": plan.get("message") or "The target is ambiguous.",
+                "task_report": {"status": "needs_input", "steps": steps, "verified": False},
+            }
+        if plan["status"] == "done":
+            set_task_state(session_id, "completed", steps, "")
+            return {
+                "reply": plan.get("message") or "The requested result is visible.",
+                "task_report": {"status": "completed", "steps": steps, "verified": bool(steps)},
+            }
+
+        action = plan["action"]
+        if screen_controller.action_requires_confirmation(action, raw) and not confirmation_received:
+            fingerprint = ""
+            frame = context.get("frame", {})
+            import hashlib
+            fingerprint = hashlib.sha256(frame.get("data_url", "").encode("ascii")).hexdigest()
+            with _pending_screen_lock:
+                _pending_screen_commands[session_id] = {
+                    "instruction": raw,
+                    "action": action,
+                    "fingerprint": fingerprint,
+                    "expires_at": time.monotonic() + 60,
+                }
+            set_task_state(session_id, "needs_confirmation", steps, action.get("target", ""))
+            return {
+                "reply": f"Confirmation required before interacting with '{action.get('target', 'target')}'.",
+                "requires_confirmation": True,
+                "task_report": {"status": "needs_confirmation", "steps": steps, "verified": False},
+            }
+
+        set_task_state(session_id, "running", steps, action.get("target", action["type"]))
+        try:
+            latest_context = screen_controller.read_screen()
+        except (PermissionError, RuntimeError, ValueError) as error:
+            set_task_state(session_id, "failed", steps, "")
+            return {
+                "reply": f"Could not refresh the screen: {error}",
+                "task_report": {"status": "failed", "steps": steps, "verified": False},
+            }
+        result = screen_controller.execute_action(action, latest_context)
+        steps.append({
+            "step": len(steps) + 1,
+            "instruction": raw,
+            "action": action["type"],
+            "target": action.get("target", ""),
+            "status": "completed" if result.ok and result.verified else "unverified" if result.ok else "failed",
+            "detail": result.detail,
+            "verified": result.verified,
+        })
+        if not result.ok:
+            set_task_state(session_id, "failed", steps, "")
+            return {
+                "reply": result.detail,
+                "task_report": {"status": "failed", "steps": steps, "verified": False},
+            }
+        confirmation_received = False
+        try:
+            context = screen_controller.read_screen()
+        except (PermissionError, RuntimeError, ValueError) as error:
+            set_task_state(session_id, "unverified", steps, "")
+            return {
+                "reply": f"Action ran but updated screen could not be verified: {error}",
+                "task_report": {"status": "unverified", "steps": steps, "verified": False},
+            }
+
+    set_task_state(session_id, "unverified", steps, "")
+    return {
+        "reply": "I ran the screen actions but could not verify the whole result.",
+        "task_report": {"status": "unverified", "steps": steps, "verified": False},
+    }
 
 
 def _split_compound_clauses(text: str) -> List[str]:
@@ -93,6 +224,26 @@ def try_execute_workflow(text: str, session_id: str = "default") -> Optional[dic
 
     # Handle confirmation of a pending sensitive action
     if re.fullmatch(r"(?:confirm|yes|haan|ha)\s+(?:action|it|proceed)", raw.lower()):
+        pending_screen = _pop_pending_screen_command(session_id)
+        if pending_screen:
+            try:
+                latest = screen_controller.read_screen()
+            except (PermissionError, RuntimeError, ValueError) as error:
+                return {"reply": f"Could not validate confirmed screen action: {error}"}
+            import hashlib
+            fingerprint = hashlib.sha256(
+                latest["frame"].get("data_url", "").encode("ascii")
+            ).hexdigest()
+            if fingerprint != pending_screen["fingerprint"]:
+                return {
+                    "reply": "The screen changed after confirmation. Repeat the command.",
+                    "requires_confirmation": False,
+                }
+            return try_execute_screen_workflow(
+                pending_screen["instruction"],
+                session_id=session_id,
+                confirmation_received=True,
+            )
         pending = computer_control.pop_pending_confirmation(session_id)
         if not pending:
             return {"reply": "No pending action confirmation found or it expired."}

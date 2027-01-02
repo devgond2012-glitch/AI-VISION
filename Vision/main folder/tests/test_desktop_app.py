@@ -121,7 +121,7 @@ class DesktopAppTests(unittest.TestCase):
 
         self.assertTrue(result.startswith("data:image/jpeg;base64,"))
         self.assertLess(len(result), 100_000)
-        grab.assert_called_once_with(all_screens=True)
+        grab.assert_called_once_with()
 
 
 if __name__ == "__main__":

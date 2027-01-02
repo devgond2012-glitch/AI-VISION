@@ -1120,6 +1120,10 @@
     let recognitionSource = "chat";
     let liveActive = false;
     let liveProcessing = false;
+    let liveSessionGeneration = 0;
+    let liveRequestCounter = 0;
+    let liveLatestRequestId = "";
+    let liveActiveRequest = null;
     let microphoneStream = null;
     let microphoneRecorder = null;
     let microphoneChunks = [];
@@ -2793,16 +2797,21 @@ function cleanTextForSpeech(text) {
       );
       setAssistantState("thinking", "Preparing speech…");
       setStatus("● Preparing voice…", "#43dfff");
+      const manualVoice = localStorage.getItem("vision_voice_manual") === "true";
+      const ttsProvider = manualVoice
+        ? "microsoft"
+        : (localStorage.getItem("vision_tts_provider") || "sarvam");
       fetch("/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          voice_id: localStorage.getItem("vision_voice_manual") === "true"
+          provider: ttsProvider,
+          voice_id: manualVoice
             ? localStorage.getItem("vision_voice_id") || ""
             : "",
           speaking_rate: Number(localStorage.getItem("vision_voice_rate") || "0"),
-          language: liveLanguage
+          language: liveLanguage || "auto"
         }),
         signal: controller.signal
       })
@@ -2815,6 +2824,14 @@ function cleanTextForSpeech(text) {
             } catch (_) {}
             throw new Error(message || `Server voice returned ${response.status}.`);
           }
+          const activeProvider = response.headers.get("X-TTS-Provider") || ttsProvider;
+          const labelMap = {
+            sarvam: "Sarvam AI",
+            "edge-tts-fallback": "Edge TTS backup",
+            "microsoft-fallback": "Microsoft TTS backup",
+            microsoft: "Microsoft TTS"
+          };
+          setStatus(`● Speaking (${labelMap[activeProvider] || activeProvider})`, "#43dfff");
           return response.blob();
         })
         .then(blob => {
@@ -2893,6 +2910,13 @@ function cleanTextForSpeech(text) {
     }
 
     function stopLiveListening(announce = true) {
+      liveSessionGeneration += 1;
+      liveLatestRequestId = "";
+      if (liveActiveRequest) {
+        liveActiveRequest.abort();
+        liveActiveRequest = null;
+      }
+      if (speechAudio || speechUtterance) stopVoice();
       microphoneRequestId += 1;
       setLiveState(false);
       liveProcessing = false;
@@ -3202,8 +3226,25 @@ function cleanTextForSpeech(text) {
     }
 
     async function runLiveCommand(commandText) {
+      const requestGeneration = liveSessionGeneration;
+      const requestId = `${sessionId}:${++liveRequestCounter}:${crypto.randomUUID()}`;
+      liveLatestRequestId = requestId;
+      if (liveActiveRequest) liveActiveRequest.abort();
+      const liveController = new AbortController();
+      liveActiveRequest = liveController;
       const keepLivePage = currentRoute === "live";
-      const wantsScreen = keepLivePage && asksAboutScreen(commandText);
+      const screenControlRequest = keepLivePage
+        && window.VisionModules?.isScreenControlRequest?.(commandText);
+      if (screenControlRequest && !window.VisionModules?.isDesktopScreenControlEnabled?.()) {
+        window.VisionModules?.setStatus(
+          "Start desktop Screen Observation before asking Vision to control a screen target.",
+          "error"
+        );
+        return;
+      }
+      const wantsScreen = keepLivePage
+        && asksAboutScreen(commandText)
+        && !screenControlRequest;
       if (keepLivePage) {
         window.VisionModules?.showLiveMessage("user", commandText);
       } else {
@@ -3212,8 +3253,7 @@ function cleanTextForSpeech(text) {
       }
 
       const typing = keepLivePage ? null : getTypingMessage();
-      const controller = new AbortController();
-      const requestTimeout = setTimeout(() => controller.abort(), 30000);
+      const requestTimeout = setTimeout(() => liveController.abort(), 30000);
       try {
         let screenFrame = null;
         if (wantsScreen) {
@@ -3232,6 +3272,7 @@ function cleanTextForSpeech(text) {
           requestBody = new FormData();
           requestBody.append("text", commandText);
           requestBody.append("session_id", sessionId);
+          requestBody.append("request_id", requestId);
           requestBody.append("auto_search", "false");
           requestBody.append("memory_enabled", "false");
           requestBody.append("model", "gemini");
@@ -3241,22 +3282,31 @@ function cleanTextForSpeech(text) {
           requestBody = JSON.stringify({
             text: commandText,
             session_id: sessionId,
+            request_id: requestId,
             auto_search: autoSearchEnabled,
             memory_enabled: memoryEnabled,
-            model: selectedModel
+            model: selectedModel,
+            screen_control: Boolean(screenControlRequest)
           });
         }
         const response = await fetch("/live/command", {
           method: "POST",
           headers,
           body: requestBody,
-          signal: controller.signal
+          signal: liveController.signal
         });
         if (!response.ok) {
           const detail = await response.text();
           throw new Error(`Server returned ${response.status}${detail ? `: ${detail.slice(0, 180)}` : ""}`);
         }
         const data = await response.json();
+        if (
+          requestId !== liveLatestRequestId
+          || requestGeneration !== liveSessionGeneration
+          || (keepLivePage && !liveActive)
+        ) {
+          return;
+        }
         typing?.remove();
         if (data.workspace) {
           appendWorkspaceSnapshot(data.workspace);
@@ -3317,6 +3367,12 @@ function cleanTextForSpeech(text) {
         }
       } catch (error) {
         typing?.remove();
+        if (
+          requestId !== liveLatestRequestId
+          || requestGeneration !== liveSessionGeneration
+        ) {
+          return;
+        }
         const message = error.name === "AbortError"
           ? "Jawab aane mein zyada waqt lag raha hai. Server ya AI connection check karke dobara boliye."
           : `Live request poori nahi ho saki: ${error.message}`;
@@ -3329,6 +3385,7 @@ function cleanTextForSpeech(text) {
         setStatus("● Reply failed", "#ff7777");
       } finally {
         clearTimeout(requestTimeout);
+        if (liveActiveRequest === liveController) liveActiveRequest = null;
       }
       if (liveActive && !liveProcessing) {
         setAssistantState("listening", "I'm listening… say something");

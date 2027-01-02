@@ -86,23 +86,32 @@ class MediaPipelineTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 504)
 
     def test_chat_and_media_studio_image_generation_end_to_end(self):
-        png_bytes = _make_png_bytes(128, 128)
-        with patch.object(main, "check_image_engine", return_value={"configured": True}), \
-             patch.object(main, "generate_image", return_value=png_bytes):
-            res = self.client.post("/chat", json={"message": "Generate image: glowing globe", "model": "groq"})
-            self.assertEqual(res.status_code, 200)
-            data = res.get_json()
-            self.assertTrue(data["image"].startswith("data:image/png;base64,"))
+        res = self.client.post(
+            "/chat",
+            json={"message": "Generate image: glowing globe", "model": "groq"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertTrue(
+            data["image"].startswith("data:image/png;base64,")
+            or data["image"].startswith("/generated/")
+        )
 
-            # Media Studio uses same /chat endpoint with prefix
-            studio_res = self.client.post("/chat", json={
+        studio_res = self.client.post(
+            "/chat",
+            json={
                 "message": "Generate image: neon skyline",
                 "session_id": "studio-test",
                 "memory_enabled": False,
                 "model": "groq",
-            })
-            self.assertEqual(studio_res.status_code, 200)
-            self.assertTrue(studio_res.get_json()["image"].startswith("data:image/png;base64,"))
+            },
+        )
+        self.assertEqual(studio_res.status_code, 200)
+        studio_image = studio_res.get_json()["image"]
+        self.assertTrue(
+            studio_image.startswith("data:image/png;base64,")
+            or studio_image.startswith("/generated/")
+        )
 
     def test_hindi_and_english_edge_tts_voice_selection(self):
         self.assertEqual(media_service.select_edge_tts_voice("सफलता की कहानी शुरू होती है।"), "hi-IN-MadhurNeural")

@@ -13,7 +13,7 @@ from ctypes import wintypes
 
 import psutil
 
-from ai_engine.task_engine import try_execute_workflow
+from ai_engine.task_engine import cancel_pending_screen_command, try_execute_workflow
 from automation import computer_control
 from automation.browser_tool import parse_open_command
 
@@ -224,6 +224,7 @@ def handle_live_command(text, session_id="default"):
 
     if normalized in ("stop", "stop action", "stop automation", "ruko", "band karo"):
         computer_control.request_stop()
+        cancel_pending_screen_command(session_id)
         return {"reply": "Live automation rok diya gaya hai."}
 
     utility_result = handle_utility_command(normalized)

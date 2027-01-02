@@ -21,5 +21,7 @@ services:
         sync: false
       - key: TAVILY_API_KEY
         sync: false
+      - key: SARVAM_API_KEY
+        sync: false
       - key: VISION_DATA_DIR
         value: /tmp/vision-data

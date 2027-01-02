@@ -111,6 +111,8 @@ def classify_exception(exc: Exception) -> Tuple[str, bool]:
         return "transient", True
     if "timeout" in msg or "connection" in msg:
         return "transient", True
+    if status == 404 or "model_not_found" in msg or "not found" in msg:
+        return "model_error", True
     return "error", True
 
 

@@ -88,6 +88,17 @@ class UpgradeModulesTests(unittest.TestCase):
         self.assertIn("Page One Text", out)
 
     # 3. Provider Failure & Automatic Fallback
+    def test_provider_model_404_is_classified_and_config_uses_available_defaults(self):
+        error = RuntimeError("model_not_found")
+        error.status_code = 404
+
+        category, should_fallback = provider_router.classify_exception(error)
+
+        self.assertEqual(category, "model_error")
+        self.assertTrue(should_fallback)
+        self.assertEqual(provider_router.GROQ_MODEL, "openai/gpt-oss-120b")
+        self.assertEqual(provider_router.GEMINI_MODEL, "gemini-3.5-flash-lite")
+
     def test_multi_provider_fallback_on_rate_limit_and_health_route(self):
         def failing_groq(msgs, max_tokens=None):
             err = RuntimeError("Rate limit 429")

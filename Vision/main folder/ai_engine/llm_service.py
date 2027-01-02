@@ -369,7 +369,11 @@ def ask_groq(
         ),
     }
 
-    available_overrides = {"groq": True} if client is not None else None
+    available_overrides = {
+        "groq": bool(configured.get("groq") and client is not None),
+        "gemini": bool(configured.get("gemini")),
+        "huggingface": bool(configured.get("huggingface")),
+    }
     if voice_mode:
         messages.insert(-1, {
             "role": "system",

@@ -9,14 +9,25 @@ from threading import Thread
 
 from werkzeug.serving import make_server
 
-from core.config import OUTPUT_DIR
-
-
 if not getattr(sys, "frozen", False):
-    
     main_directory = Path(__file__).resolve().parent
     if str(main_directory) not in sys.path:
         sys.path.insert(0, str(main_directory))
+
+from ai_engine.sarvam_service import (
+    EdgeTTSError,
+    SarvamQuotaExceededError,
+    SarvamServiceError,
+    detect_tts_language,
+    get_sarvam_status,
+    is_edge_tts_available,
+    is_sarvam_configured,
+    speaking_rate_to_pace,
+    synthesize_edge_tts_speech,
+    synthesize_sarvam_speech,
+)
+from automation.voice_service import synthesize_speech
+from core.config import OUTPUT_DIR
 
 LOG_DIRECTORY = Path(
     os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
@@ -38,6 +49,8 @@ class DesktopFileApi:
         if not isinstance(enabled, bool):
             raise ValueError("Screen capture consent must be a boolean.")
         self._screen_capture_enabled = enabled
+        from automation.screen_vision import set_screen_observation
+        set_screen_observation(enabled)
         return {"enabled": enabled}
 
     def capture_screen(self):
@@ -49,7 +62,7 @@ class DesktopFileApi:
         try:
             from PIL import ImageGrab
 
-            image = ImageGrab.grab(all_screens=True)
+            image = ImageGrab.grab()
             image.thumbnail((1280, 1280))
             if image.mode != "RGB":
                 image = image.convert("RGB")
@@ -101,6 +114,87 @@ class DesktopFileApi:
         shutil.copyfile(source, destination)
         return {"saved": True, "filename": destination.name}
 
+    def get_tts_status(self):
+        status = get_sarvam_status()
+        status["fallback_chain"] = ["sarvam", "edge-tts", "microsoft-local"]
+        return status
+
+    def synthesize_voice(
+        self,
+        text,
+        language="auto",
+        speaking_rate=0,
+        provider="sarvam",
+        speaker=None,
+        edge_voice=None,
+    ):
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("The text field must be a non-empty string.")
+        if isinstance(speaking_rate, bool) or not isinstance(speaking_rate, int):
+            raise ValueError("speaking_rate must be an integer from -15 to 15.")
+
+        resolved_language = detect_tts_language(text, language)
+        selected_provider = str(provider or "sarvam").strip().lower()
+
+        if selected_provider == "sarvam" and is_sarvam_configured():
+            try:
+                audio = synthesize_sarvam_speech(
+                    text,
+                    language_code=resolved_language,
+                    speaker=speaker or None,
+                    pace=speaking_rate_to_pace(speaking_rate),
+                )
+                return {
+                    "audio_url": "data:audio/wav;base64,"
+                    + base64.b64encode(audio).decode("ascii"),
+                    "provider": "sarvam",
+                    "language": resolved_language,
+                    "fallback_reason": None,
+                }
+            except SarvamServiceError as error:
+                reason = (
+                    "quota_expired"
+                    if isinstance(error, SarvamQuotaExceededError)
+                    or getattr(error, "quota_exceeded", False)
+                    else "sarvam_error"
+                )
+                logging.warning("Sarvam TTS failed (%s), switching to Edge TTS backup: %s", reason, error)
+        else:
+            reason = "sarvam_unconfigured" if selected_provider == "sarvam" else "requested"
+
+        if selected_provider in {"sarvam", "edge"}:
+            try:
+                audio, chosen_voice, edge_lang = synthesize_edge_tts_speech(
+                    text,
+                    language_code=resolved_language,
+                    voice=edge_voice or None,
+                    speaking_rate=speaking_rate,
+                )
+                return {
+                    "audio_url": "data:audio/mpeg;base64,"
+                    + base64.b64encode(audio).decode("ascii"),
+                    "provider": "edge-tts-fallback",
+                    "language": edge_lang,
+                    "voice": chosen_voice,
+                    "fallback_reason": reason,
+                }
+            except EdgeTTSError as error:
+                logging.warning("Edge TTS backup failed, switching to Microsoft local TTS: %s", error)
+
+        ms_lang = resolved_language if resolved_language in {"en-IN", "hi-IN"} else "en-IN"
+        audio = synthesize_speech(
+            text,
+            speaking_rate=max(-15, min(15, speaking_rate)),
+            language=ms_lang,
+        )
+        return {
+            "audio_url": "data:audio/wav;base64,"
+            + base64.b64encode(audio).decode("ascii"),
+            "provider": "microsoft-fallback" if selected_provider in {"sarvam", "edge"} else "microsoft",
+            "language": ms_lang,
+            "fallback_reason": reason if selected_provider in {"sarvam", "edge"} else None,
+        }
+
 
 def configure_logging():
     LOG_DIRECTORY.mkdir(parents=True, exist_ok=True)
@@ -133,6 +227,11 @@ def run_desktop(webview_api=None, flask_app=None):
     server, server_thread = start_local_server(flask_app)
     url = f"http://127.0.0.1:{server.server_port}/"
     logging.info("Vision desktop server started at %s", url)
+    logging.info(
+        "Vision TTS chain ready: Sarvam Bulbul configured=%s -> Edge TTS backup=%s -> Microsoft local TTS",
+        is_sarvam_configured(),
+        is_edge_tts_available(),
+    )
 
     try:
         desktop_api = DesktopFileApi(webview_api)

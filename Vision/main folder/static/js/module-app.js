@@ -25,12 +25,17 @@
   let desktopScreenCaptureEnabled = false;
   let liveScreenCleanup = null;
   let gesturePollTimer = null;
+  let creativeRenderStatusUrl = "";
   const moduleContent = () => document.getElementById("module-content");
 
   function escapeHtml(value) {
     return String(value || "").replace(/[&<>"']/g, character => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     })[character]);
+  }
+
+  function isScreenControlRequest(text) {
+    return /\b(click|double\s*click|right\s*click|type|type\s+text|press\s+(enter|tab|escape|esc)|scroll|drag|screen\s+click|screen\s+type)\b/i.test(text || "");
   }
 
   function heading(title, description, eyebrow) {
@@ -47,6 +52,18 @@
   function loadingButton(form, active) {
     const button = form.querySelector('[type="submit"]');
     if (!button) return;
+    if (button.hasAttribute("data-cancel-creative")) {
+      if (!creativeRenderStatusUrl) {
+        setStatus("No active local render job.", "error");
+      } else {
+        jsonRequest(creativeRenderStatusUrl, { method: "DELETE" })
+          .then(() => {
+            creativeRenderStatusUrl = "";
+            setStatus("Creative render cancelled.", "success");
+          })
+          .catch(error => setStatus(error.message, "error"));
+      }
+    }
     if (!button.dataset.label) button.dataset.label = button.textContent;
     button.disabled = active;
     button.textContent = active ? "Working…" : button.dataset.label;
@@ -146,12 +163,13 @@
       list.appendChild(card);
     });
 
+    const hasMemory = Boolean(profileEntries.length || notes.length || memories.length);
     const empty = content.querySelector(".memory-empty");
-    if (empty) empty.hidden = Boolean(profileEntries.length || notes.length || memories.length);
+    if (empty) empty.hidden = hasMemory;
     const exportButton = content.querySelector("[data-memory-export]");
-    if (exportButton) exportButton.disabled = !(
-      profileEntries.length || notes.length || memories.length
-    );
+    if (exportButton) exportButton.disabled = !hasMemory;
+    const clearButton = content.querySelector("[data-clear-memory]");
+    if (clearButton) clearButton.disabled = !hasMemory;
     content._visionMemory = data;
   }
 
@@ -261,11 +279,13 @@
   }
 
   async function pollVideo(statusUrl, result) {
+    creativeRenderStatusUrl = statusUrl;
     const deadline = Date.now() + 10 * 60 * 1000;
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 3000));
       const data = await jsonRequest(statusUrl);
       if (data.status === "completed" && data.video_url) {
+        creativeRenderStatusUrl = "";
         result.replaceChildren();
         const video = document.createElement("video");
         video.controls = true;
@@ -275,43 +295,125 @@
         return;
       }
       if (data.status === "failed" || data.status === "not_found") {
+        creativeRenderStatusUrl = "";
         throw new Error(data.error || "Video generation failed.");
       }
     }
     throw new Error("Video is taking too long. Check the Media page later.");
   }
 
-  async function submitMedia(form) {
+  function renderCreativeImageResult(data, form, targetEl) {
+    const res = data.result || {};
+    const q = res.quality || {};
+    const container = targetEl || moduleContent().querySelector(".media-result");
+    if (!container) return;
+    container.replaceChildren();
+
+    const card = document.createElement("div");
+    card.style.cssText = "display:grid;gap:10px;padding:12px;border-radius:12px;border:1px solid rgba(14,165,168,0.35);background:rgba(8,18,36,0.72)";
+
+    const img = document.createElement("img");
+    img.src = data.image || res.image_url;
+    img.alt = "Generated image preview";
+    img.style.cssText = "width:100%;max-height:540px;object-fit:contain;border-radius:10px;background:#040812";
+
+    const meta = document.createElement("div");
+    meta.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;color:#b8d2ec";
+    const chips = [
+      `Engine V${res.engine_version || "3.0"}`,
+      `${res.width || "?"} × ${res.height || "?"}`,
+      String(res.format || "png").toUpperCase(),
+      res.style_label || res.style || "Auto",
+      `Method: ${res.method || "procedural"}`,
+      q.quality_score !== undefined ? `Quality: ${q.quality_score}/100` : null,
+    ].filter(Boolean);
+    chips.forEach(label => {
+      const chip = document.createElement("span");
+      chip.className = "inspector-chip";
+      chip.textContent = label;
+      meta.appendChild(chip);
+    });
+
+    const note = document.createElement("div");
+    note.style.cssText = "font-size:12px;color:#8aa7c4";
+    note.textContent = res.capabilities?.local_ai_note || "Rendered locally by Vision V3 procedural compositing engine.";
+
+    const actions = document.createElement("div");
+    actions.className = "module-row";
+    actions.style.cssText = "flex-wrap:wrap;gap:8px";
+
+    const dl = document.createElement("a");
+    dl.href = data.image || res.image_url;
+    dl.download = res.filename || "vision-creative.png";
+    dl.className = "module-button";
+    dl.style.textDecoration = "none";
+    dl.textContent = `Download ${String(res.format || "PNG").toUpperCase()}`;
+
+    const regen = document.createElement("button");
+    regen.type = "button";
+    regen.className = "module-button secondary";
+    regen.textContent = "Regenerate (New Variation)";
+    regen.addEventListener("click", () => {
+      if (form) submitMedia(form, Math.floor(Math.random() * 999999));
+    });
+
+    actions.append(dl, regen);
+    card.append(img, meta, note, actions);
+    container.appendChild(card);
+  }
+
+  async function submitMedia(form, customSeed = null) {
     const prompt = form.elements.prompt.value.trim();
     if (!prompt) {
       setStatus("Describe what you want to create.", "error");
       return;
     }
     loadingButton(form, true);
-    setStatus("Sending your request to Vision…");
+    const kind = form.elements.kind.value;
+    const progressEl = moduleContent().querySelector("[data-creative-progress]");
+    if (progressEl && kind === "image") {
+      progressEl.hidden = false;
+      progressEl.value = 25;
+    }
+    setStatus(kind === "image" ? "Rendering image with Vision V3 Cinematic Engine…" : "Queuing local video render…");
     try {
-      const prefix = form.elements.kind.value === "video"
-        ? "Generate video about "
-        : "Generate image: ";
-      const data = await jsonRequest("/chat", {
+      if (kind === "image") {
+        const payload = {
+          prompt,
+          style: form.elements.style?.value || "",
+          method: form.elements.method?.value || "procedural",
+          aspect_ratio: form.elements.aspect_ratio?.value || "16:9",
+          resolution: form.elements.resolution?.value || "1080",
+          format: form.elements.format?.value || "png"
+        };
+        if (customSeed !== null) payload.seed = customSeed;
+        const data = await jsonRequest("/api/creative/image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (progressEl) progressEl.value = 100;
+        renderCreativeImageResult(data, form);
+        setStatus(`Rendered ${data.result?.width} × ${data.result?.height} ${String(data.result?.format || "PNG").toUpperCase()} image.`, "success");
+        return;
+      }
+
+      const data = await jsonRequest("/api/creative/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: prefix + prompt,
-          session_id: activeSession,
-          auto_search: searchEnabled,
-          memory_enabled: false,
-          model: provider
+          prompt,
+          duration: Number(form.elements.duration?.value || 12),
+          fps: Number(form.elements.fps?.value || 24),
+          aspect_ratio: form.elements.aspect_ratio?.value || "16:9",
+          resolution: form.elements.resolution?.value || "720"
         })
       });
-      if (data.error) throw new Error(data.error);
-      const result = appendModuleReply(data.reply, data.image);
-      if (data.job_id && data.status_url && result) {
-        setStatus(data.reply || "Video generation queued.");
+      const result = moduleContent().querySelector(".media-result");
+      if (data.job_id && result) {
+        setStatus("Local video rendering queued.");
         await pollVideo(data.status_url, result);
       }
-      if (data.reply && !data.image && !data.job_id) setStatus(data.reply, "success");
-      else if (data.image || data.job_id) setStatus("Your request has been processed.", "success");
     } catch (error) {
       setStatus(error.message, "error");
     } finally {
@@ -492,21 +594,30 @@
 
   async function clearSavedMemory() {
     if (!window.confirm("Clear learned details, learning notes, and manually saved memories for this chat session?")) return;
+    const content = moduleContent();
     try {
       await jsonRequest(`/api/memory?session_id=${encodeURIComponent(activeSession)}`, {
         method: "DELETE"
       });
-      const status = moduleContent().querySelector("[data-permission-status]");
+      editingMemoryId = "";
+      const form = content.querySelector("[data-memory-form]");
+      if (form) form.reset();
+      const status = content.querySelector("[data-permission-status]");
       if (status) {
         status.textContent = "Saved memory cleared for this chat session.";
         status.dataset.kind = "success";
       }
+      setStatus("Saved memory cleared.", "success");
+      if (content.querySelector(".memory-list")) {
+        await loadMemory();
+      }
     } catch (error) {
-      const status = moduleContent().querySelector("[data-permission-status]");
+      const status = content.querySelector("[data-permission-status]");
       if (status) {
         status.textContent = error.message;
         status.dataset.kind = "error";
       }
+      setStatus(error.message, "error");
     }
   }
 
@@ -997,7 +1108,7 @@
       target.innerHTML = `${heading("Memory", "Review real saved preferences and learning notes. Add, scope, pause, edit, export, or delete memories stored for this chat session.", "PERSONAL CONTEXT")}
         <div class="module-grid">
           <section class="module-card"><h2>Save a memory</h2><form class="module-form" data-memory-form><label>Title<input name="title" maxlength="160" required placeholder="e.g. Preferred response language"></label><label>Scope<select name="scope"><option value="USER_LONG_TERM">USER_LONG_TERM</option><option value="PROJECT">PROJECT</option><option value="KNOWLEDGE_SOURCE">KNOWLEDGE_SOURCE</option><option value="CONVERSATION_TEMP">CONVERSATION_TEMP</option></select></label><label>Memory<textarea name="content" maxlength="10000" required placeholder="Enter a useful fact or preference"></textarea></label><button type="submit">Save memory</button></form></section>
-          <section class="module-card"><div class="module-row" style="justify-content:space-between"><h2>Saved context</h2><button class="module-button secondary" type="button" data-memory-export disabled>Export JSON</button></div><div class="memory-filter-bar"><select data-memory-scope-filter aria-label="Filter by scope"><option value="">All Scopes</option><option value="USER_LONG_TERM">USER_LONG_TERM</option><option value="PROJECT">PROJECT</option><option value="KNOWLEDGE_SOURCE">KNOWLEDGE_SOURCE</option><option value="CONVERSATION_TEMP">CONVERSATION_TEMP</option></select><input type="search" data-memory-search placeholder="Search memories…" aria-label="Search memories" style="max-width:190px"><label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" data-memory-active-only> Active only</label></div><div class="memory-saved"></div><div class="memory-list"></div><div class="module-empty-state memory-empty" hidden><strong>No saved memories yet</strong><span>Vision will not invent saved context. Add a memory here or use Memory ON during chats to let it learn supported details.</span></div></section>
+          <section class="module-card"><div class="module-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>Saved context</h2><div class="module-row" style="gap:6px"><button class="module-button secondary" type="button" data-memory-export disabled>Export JSON</button><button class="module-button danger" type="button" data-clear-memory disabled>Clear memory</button></div></div><div class="memory-filter-bar"><select data-memory-scope-filter aria-label="Filter by scope"><option value="">All Scopes</option><option value="USER_LONG_TERM">USER_LONG_TERM</option><option value="PROJECT">PROJECT</option><option value="KNOWLEDGE_SOURCE">KNOWLEDGE_SOURCE</option><option value="CONVERSATION_TEMP">CONVERSATION_TEMP</option></select><input type="search" data-memory-search placeholder="Search memories…" aria-label="Search memories" style="max-width:190px"><label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" data-memory-active-only> Active only</label></div><div class="memory-saved"></div><div class="memory-list"></div><div class="module-empty-state memory-empty" hidden><strong>No saved memories yet</strong><span>Vision will not invent saved context. Add a memory here or use Memory ON during chats to let it learn supported details.</span></div></section>
         </div><p class="module-status" role="status"></p>`;
       target.querySelector("[data-memory-scope-filter]").value = memoryScopeFilter;
       target.querySelector("[data-memory-search]").value = memorySearchFilter;
@@ -1021,9 +1132,54 @@
         <section class="module-card" style="margin-top:14px"><h2>Recent searches · this device</h2><div class="search-history"></div></section>`;
       renderSearchHistory();
     } else if (route === "media") {
-      target.innerHTML = `${heading("Media Studio", "Use the existing image and background video generation services. The page reports setup or provider errors instead of showing mock output.", "CREATE")}
-        <div class="module-grid"><section class="module-card"><h2>Generate an image</h2><p>Enter a prompt for the configured image engine.</p><form class="module-form" data-media-form><input type="hidden" name="kind" value="image"><label>Image description<textarea name="prompt" required placeholder="A cinematic holographic Earth over a futuristic city"></textarea></label><button type="submit">Generate image</button></form></section>
-        <section class="module-card"><h2>Generate a video</h2><p>Queue a video job and follow its real generation status.</p><form class="module-form" data-media-form><input type="hidden" name="kind" value="video"><label>Video topic<textarea name="prompt" required placeholder="Describe the video to create"></textarea></label><button type="submit">Generate video</button></form></section></div>
+      target.innerHTML = `${heading("Media Studio", "Create real local images and videos with procedural, SVG, Canvas and 3D-style rendering. External generation APIs are optional fallbacks, never the default.", "CREATE")}
+        <div class="module-grid">
+          <section class="module-card">
+            <h2>Generate an image <span class="inspector-chip" style="margin-left:6px">V3 Engine</span></h2>
+            <p>Multi-layer float32 HDR procedural compositing (NumPy, OpenCV, Pillow) with ACES tone mapping, reflections, atmospheric fog, and quality validation. No external API required.</p>
+            <form class="module-form" data-media-form>
+              <input type="hidden" name="kind" value="image">
+              <label>Image description<textarea name="prompt" rows="3" required placeholder="Create a breathtaking futuristic Indian smart city in 2080 at night with purple-blue palette, elevated metro, vertical gardens, and glowing skyline reflections"></textarea></label>
+              <div class="module-row" style="flex-wrap:wrap">
+                <label>Style<select name="style">
+                  <option value="">Auto-detect</option>
+                  <option value="futuristic_scifi">Futuristic Sci-Fi</option>
+                  <option value="cinematic_photorealistic">Cinematic Photorealistic (Stylized)</option>
+                  <option value="3d_illustration">Professional 3D Illustration</option>
+                  <option value="architectural_viz">Architectural Visualization</option>
+                  <option value="luxury_product">Luxury Product Photography</option>
+                  <option value="anime_stylized">Anime &amp; Stylized</option>
+                  <option value="cyberpunk">Cyberpunk</option>
+                  <option value="minimalist_vector">Minimalist Vector</option>
+                  <option value="editorial_ad">Editorial &amp; Advertising</option>
+                  <option value="abstract_digital">Abstract Digital Art</option>
+                </select></label>
+                <label>Method<select name="method"><option value="procedural">Procedural HDR</option><option value="svg">Vector SVG</option><option value="3d">3D-Style</option></select></label>
+                <label>Aspect ratio<select name="aspect_ratio"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:3">4:3</option></select></label>
+                <label>Resolution<select name="resolution"><option value="1080">1080p (Full HD)</option><option value="720">720p (HD)</option><option value="4k">1440p (2K/4K)</option></select></label>
+                <label>Format<select name="format"><option value="png">PNG</option><option value="jpg">JPG</option><option value="webp">WEBP</option><option value="svg">SVG</option></select></label>
+              </div>
+              <progress data-creative-progress value="0" max="100" hidden style="width:100%;height:6px"></progress>
+              <button type="submit">Generate cinematic image</button>
+            </form>
+          </section>
+          <section class="module-card">
+            <h2>Generate a video</h2>
+            <p>Creates real animated frames and an MP4 locally. No paid video API is required.</p>
+            <form class="module-form" data-media-form>
+              <input type="hidden" name="kind" value="video">
+              <label>Video prompt<textarea name="prompt" required placeholder="A 12-second futuristic AI VISION technology advertisement"></textarea></label>
+              <div class="module-row">
+                <label>Duration<input name="duration" type="number" min="4" max="60" value="12"></label>
+                <label>FPS<select name="fps"><option value="24">24 FPS</option><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
+                <label>Aspect ratio<select name="aspect_ratio"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select></label>
+                <label>Resolution<select name="resolution"><option value="720">720p</option><option value="1080">1080p</option></select></label>
+              </div>
+              <button type="submit">Generate local video</button>
+              <button type="button" class="module-button secondary" data-cancel-creative>Cancel rendering</button>
+            </form>
+          </section>
+        </div>
         <section class="module-card" style="margin-top:14px"><h2>Generation result</h2><p class="module-status" role="status"></p><div class="media-result"></div></section>`;
     } else if (route === "documents") {
       target.innerHTML = `${heading("Document Studio", "Generate Hindi/English PDF and Word (.docx) files, or upload PDF/DOCX documents for extraction, summaries, and Q&A.", "PDF & DOCX STUDIO")}
@@ -1368,11 +1524,21 @@
         const cmdInput = form.elements.command;
         const text = (cmdInput?.value || "").trim();
         if (!text) return;
+        const screenControl = isScreenControlRequest(text);
+        if (screenControl && !desktopScreenCaptureEnabled) {
+          setStatus("Start desktop Screen Observation before asking Vision to control a screen target.", "error");
+          return;
+        }
         setStatus("Running Live command…");
         jsonRequest("/live/command", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, session_id: activeSession, model: provider })
+          body: JSON.stringify({
+            text,
+            session_id: activeSession,
+            model: provider,
+            screen_control: screenControl
+          })
         }).then(data => {
           const out = root.querySelector(".live-screen-result");
           if (out) out.textContent = data.reply || "Done.";
@@ -1497,6 +1663,8 @@
     setStatus,
     getActiveSession: () => activeSession,
     captureLiveScreenFrame,
+    isScreenControlRequest,
+    isDesktopScreenControlEnabled: () => desktopScreenCaptureEnabled,
     showLiveMessage(role, text) {
       const log = moduleContent()?.querySelector(".live-voice-transcript");
       if (!log) return;
